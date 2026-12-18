@@ -1,0 +1,19 @@
+target/
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# Local-only runtime material generated for verification
+.local/
+logs/
+*.log
+
+# Never commit production keys or environment files
+*.pem
+*.key
+*.p12
+.env
+.env.*

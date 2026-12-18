@@ -1,0 +1,50 @@
+spring:
+  application:
+    name: jiaoyi-ai-build
+  datasource:
+    url: ${JIAOYI_DB_URL:jdbc:mysql://127.0.0.1:3307/jiaoyi_ai?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true}
+    username: ${JIAOYI_DB_USER:jiaoyi}
+    password: ${JIAOYI_DB_PASSWORD:jiaoyi_local_demo}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 2
+      connection-timeout: 10000
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+  sql:
+    init:
+      mode: never
+  jackson:
+    time-zone: UTC
+    serialization:
+      write-dates-as-timestamps: false
+
+server:
+  port: 8080
+  error:
+    include-message: never
+    include-stacktrace: never
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        same-site: strict
+
+app:
+  region-code: DEMO-REGION
+  demo:
+    enabled: ${JIAOYI_DEMO_ENABLED:true}
+  seal:
+    # Demo only: dev key auto-generated at this path. Production must inject an
+    # externally held key (KMS/HSM/independent custodian), never commit it.
+    private-key-path: ${JIAOYI_SEAL_PRIVATE_KEY_PATH:.local/seal-key.pem}
+    generate-ephemeral: ${JIAOYI_SEAL_EPHEMERAL:false}
+  jobs:
+    enabled: true
+    poll-interval-ms: 1000
+    initial-delay-ms: 1000
+
+logging:
+  level:
+    root: INFO
+    com.jiaoyi: INFO

@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light">
+    <title>小额采购交易系统 · 第一阶段</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d5c4d'/%3E%3Ctext x='16' y='23' text-anchor='middle' font-size='20' fill='%23e4ad68' font-family='serif'%3E%E4%BA%A4%3C/text%3E%3C/svg%3E">
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<div id="toast-root" class="toast-root" aria-live="polite"></div>
+
+<section id="login-screen" class="login-screen">
+    <div class="login-visual">
+        <div class="brand-mark">交</div>
+        <p class="eyebrow">JIAOYI · PHASE 01</p>
+        <h1>小额采购交易系统</h1>
+        <p class="login-tagline">一个地区、一条采购线、最低价自动评审。<br>把截止时间、密封投标与全程留痕做对。</p>
+        <ul class="principles">
+            <li><span>01</span> 截止前，报价只以密文存在</li>
+            <li><span>02</span> 到点自动开标，重试不重复生效</li>
+            <li><span>03</span> 规则冻结，最低有效报价可复现</li>
+            <li><span>04</span> 每一步写入防篡改审计链</li>
+        </ul>
+    </div>
+    <div class="login-panel">
+        <div class="login-card">
+            <p class="eyebrow">登录 / SIGN IN</p>
+            <h2>进入交易工作台</h2>
+            <form id="login-form" autocomplete="off">
+                <label class="field">
+                    <span>账号</span>
+                    <input id="login-username" name="username" type="text" placeholder="例如 buyer" maxlength="64" required>
+                </label>
+                <label class="field">
+                    <span>密码</span>
+                    <input id="login-password" name="password" type="password" placeholder="演示密码或你的密码" maxlength="100" required>
+                </label>
+                <button class="btn btn-primary btn-block" type="submit" id="login-submit">登录</button>
+                <p id="login-error" class="form-error" hidden></p>
+            </form>
+            <div class="demo-box">
+                <div class="demo-title">本地演示账号 <span>点击填入</span></div>
+                <div class="demo-grid">
+                    <button type="button" class="demo-account" data-user="buyer" data-pass="Buyer@12345">采购人 · buyer</button>
+                    <button type="button" class="demo-account" data-user="supplier_a" data-pass="Supplier@12345">供应商甲 · supplier_a</button>
+                    <button type="button" class="demo-account" data-user="supplier_b" data-pass="Supplier@12345">供应商乙 · supplier_b</button>
+                    <button type="button" class="demo-account" data-user="supplier_c" data-pass="Supplier@12345">供应商丙 · supplier_c</button>
+                    <button type="button" class="demo-account" data-user="supervisor" data-pass="Supervisor@12345">监管人员 · supervisor</button>
+                </div>
+                <p class="demo-hint">仅用于本地演示（HTTP Basic + 演示密钥托管）；生产环境必须关闭演示数据并启用 HTTPS。</p>
+            </div>
+        </div>
+    </div>
+</section>
+
+<div id="app" hidden>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <button class="brand" type="button" id="brand-home" aria-label="返回项目列表">
+                <span class="brand-mark small">交</span>
+                <span>
+                    <strong>小额采购交易系统</strong>
+                    <small>第一阶段 · 最低价自动评审</small>
+                </span>
+            </button>
+            <div class="topbar-right">
+                <div class="user-chip">
+                    <span id="user-role" class="role-pill"></span>
+                    <span>
+                        <strong id="user-name"></strong>
+                        <small id="user-org"></small>
+                    </span>
+                </div>
+                <button class="btn btn-ghost" type="button" id="logout-btn">退出</button>
+            </div>
+        </div>
+    </header>
+
+    <main class="page-shell">
+        <section id="list-view">
+            <div class="hero-strip">
+                <div>
+                    <p class="eyebrow">PROCUREMENT MARKETPLACE</p>
+                    <h1>采购项目</h1>
+                    <p class="hero-copy">采购人发布小额采购项目，供应商在截止前提交密封报价。系统到点自动开标、按最低价规则评审，并进入候选人公示。</p>
+                </div>
+                <div class="hero-side">
+                    <div class="rule-chip"><span>当前评审规则</span><strong>LOWEST_PRICE_V1</strong></div>
+                    <button class="btn btn-primary" type="button" id="new-lot-btn" hidden>＋ 新建采购项目</button>
+                </div>
+            </div>
+            <div id="list-error" class="notice notice-error" hidden></div>
+            <div id="lots" class="lots-grid"></div>
+            <div id="empty-list" class="empty-state" hidden>
+                <div class="empty-icon">∅</div>
+                <h3>还没有可查看的项目</h3>
+                <p id="empty-list-hint">采购人可以创建第一个采购项目。</p>
+            </div>
+        </section>
+
+        <section id="detail-view" hidden>
+            <div class="detail-toolbar">
+                <button class="btn btn-ghost" type="button" id="back-btn">← 返回项目列表</button>
+                <div class="detail-toolbar-right">
+                    <span id="detail-updated" class="muted"></span>
+                    <button class="btn btn-outline" type="button" id="refresh-btn">刷新状态</button>
+                </div>
+            </div>
+            <div id="detail-error" class="notice notice-error" hidden></div>
+            <div id="detail-content"></div>
+        </section>
+    </main>
+</div>
+
+<div id="draft-modal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="draft-title">
+        <div class="modal-head">
+            <div>
+                <p class="eyebrow">PROJECT DRAFT</p>
+                <h2 id="draft-title">新建采购项目</h2>
+            </div>
+            <button class="icon-btn" type="button" id="draft-close" aria-label="关闭">×</button>
+        </div>
+        <form id="draft-form" class="form-grid" autocomplete="off">
+            <input type="hidden" id="draft-lot-id">
+            <label class="field field-full">
+                <span>项目名称 <em>*</em></span>
+                <input id="draft-name" type="text" maxlength="200" placeholder="例如：某街道办公设备小额采购" required>
+            </label>
+            <label class="field field-full">
+                <span>项目概况</span>
+                <textarea id="draft-description" rows="3" maxlength="2000" placeholder="采购标的、数量、交付基本要求（不超过 2000 字）"></textarea>
+            </label>
+            <label class="field">
+                <span>最高限价（元） <em>*</em></span>
+                <input id="draft-max-price" type="text" inputmode="decimal" placeholder="例如 10000.00" required>
+                <small>以整数“分”入账，提交后不会再因浮点误差改变。</small>
+            </label>
+            <label class="field">
+                <span>公示期（秒） <em>*</em></span>
+                <input id="draft-publicity" type="number" min="1" max="31536000" step="1" value="60" required>
+                <small>第一阶段可设较短秒数便于演示；正式使用按当地规则配置。</small>
+            </label>
+            <label class="field field-full">
+                <span>投标截止时间（本地时间） <em>*</em></span>
+                <input id="draft-deadline" type="datetime-local" step="1" required>
+                <small>截止时刻由服务端/数据库 UTC 时钟判定；到点后不再接受新的密封提交。</small>
+            </label>
+            <div class="modal-foot field-full">
+                <p class="muted">评审规则固定为 <code>LOWEST_PRICE_V1</code>。发布后名称、限价、截止时间、公示期与规则全部冻结。</p>
+                <div class="modal-actions">
+                    <button class="btn btn-ghost" type="button" id="draft-cancel">取消</button>
+                    <button class="btn btn-primary" type="submit" id="draft-save">保存草稿</button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>
