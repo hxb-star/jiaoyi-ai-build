@@ -141,6 +141,9 @@ class EdgeCasesIntegrationTest extends IntegrationTestBase {
         postAs("/api/lots/" + lotId + "/bids/withdraw", "supplier_a").andExpect(status().isOk());
 
         clock.set(deadline);
+        // Repeating a withdrawal is idempotent only inside the bidding window; after the deadline it is rejected.
+        postAs("/api/lots/" + lotId + "/bids/withdraw", "supplier_a").andExpect(status().isConflict());
+        assertThat(auditCount("BID_WITHDRAWN")).isEqualTo(1);
         TickSummary firstTick = worker.runDueWork();
         assertThat(firstTick.opened()).isEqualTo(1);
         assertThat(firstTick.evaluated()).isEqualTo(1);

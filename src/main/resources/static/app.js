@@ -51,7 +51,9 @@
         submitting: false,
         pendingSubmission: null,
         modalOpen: false,
-        lastUpdated: null
+        lastUpdated: null,
+        listRequestSeq: 0,
+        detailRequestSeq: 0
     };
 
     // ------------------------------------------------------------ helpers
@@ -234,11 +236,16 @@
 
     // ------------------------------------------------------------ list view
     async function loadLots() {
-        showError("#list-error", "");
+        const seq = ++state.listRequestSeq;
+        if (state.view === "list") showError("#list-error", "");
         try {
-            state.lots = await api("/api/lots");
+            const lots = await api("/api/lots");
+            // A slow list response must not pull the user out of a detail view opened meanwhile.
+            if (seq !== state.listRequestSeq || state.view !== "list") return;
+            state.lots = lots;
             renderList();
         } catch (e) {
+            if (seq !== state.listRequestSeq || state.view !== "list") return;
             showError("#list-error", e.message);
             if (e.status === 401) forceLogout("登录状态已失效，请重新登录");
         }
@@ -292,6 +299,9 @@
     }
 
     function showList() {
+        state.listRequestSeq++;
+        state.detailRequestSeq++;
+        state.refreshing = false;
         state.view = "list";
         state.lotId = null;
         state.detail = null;
@@ -303,6 +313,8 @@
     }
 
     async function openLot(lotId) {
+        state.listRequestSeq++;
+        state.refreshing = false;
         state.lotId = lotId;
         state.detail = null;
         state.audit = [];
@@ -336,7 +348,8 @@
     }
 
     async function refreshDetail(showLoading) {
-        if (!state.lotId || state.refreshing) return;
+        if (!state.lotId) return;
+        const reqSeq = ++state.detailRequestSeq;
         state.refreshing = true;
         const lotId = state.lotId;
         const bidDraft = captureBidDraft();
@@ -345,16 +358,17 @@
                 $("#detail-content").innerHTML = '<div class="loading-note">正在加载标段…</div>';
             }
             const detail = await api(`/api/lots/${lotId}`);
-            if (state.view !== "detail" || state.lotId !== lotId) return;
+            if (reqSeq !== state.detailRequestSeq || state.view !== "detail" || state.lotId !== lotId) return;
             state.detail = detail;
             state.lastUpdated = new Date();
             state.auditError = null;
-            await loadAuditForDetail();
+            await loadAuditForDetail(reqSeq);
+            if (reqSeq !== state.detailRequestSeq || state.view !== "detail" || state.lotId !== lotId) return;
             showError("#detail-error", "");
             renderDetail();
             restoreBidDraft(bidDraft);
         } catch (e) {
-            if (state.view === "detail" && state.lotId === lotId) {
+            if (reqSeq === state.detailRequestSeq && state.view === "detail" && state.lotId === lotId) {
                 showError("#detail-error", e.message);
                 if (!state.detail) {
                     $("#detail-content").innerHTML = `<div class="notice notice-error">${esc(e.message)}</div>
@@ -363,7 +377,9 @@
                 if (e.status === 401) forceLogout("登录状态已失效，请重新登录");
             }
         } finally {
-            state.refreshing = false;
+            // Only the newest request may clear the in-flight flag; an older response
+            // finishing late must not let polling believe the newest fetch has ended.
+            if (reqSeq === state.detailRequestSeq) state.refreshing = false;
         }
     }
 
@@ -373,10 +389,12 @@
                 (state.me.role === "PURCHASER" && state.detail.lot.manage));
     }
 
-    async function loadAuditForDetail() {
+    async function loadAuditForDetail(expectedSeq) {
         if (!canAuditCurrent()) {
-            state.audit = [];
-            state.verify = null;
+            if (expectedSeq === undefined || expectedSeq === state.detailRequestSeq) {
+                state.audit = [];
+                state.verify = null;
+            }
             return;
         }
         try {
@@ -385,10 +403,14 @@
                 api(`/api/lots/${lotId}/audit`),
                 api("/api/audit/verify")
             ]);
-            if (state.lotId !== lotId || state.view !== "detail") return;
+            if ((expectedSeq !== undefined && expectedSeq !== state.detailRequestSeq)
+                || state.lotId !== lotId || state.view !== "detail") return;
             state.audit = results[0];
             state.verify = results[1];
+            state.auditError = null;
         } catch (e) {
+            if ((expectedSeq !== undefined && expectedSeq !== state.detailRequestSeq)
+                || state.lotId !== lotId) return;
             state.audit = [];
             state.verify = null;
             state.auditError = e.message;
@@ -424,11 +446,12 @@
             actions.push(`<button class="btn btn-primary" type="button" data-action="publish-lot">发布招标</button>`);
             hint = "发布后投标截止时间、最高限价、公示期和评审规则全部冻结，不能再改。";
         } else if (lot.manage && lot.status === "PUBLICITY") {
-            const publicityEnded = Date.now() >= new Date(lot.publicityEndAt).getTime();
+            // awardable is computed by the server from DB UTC time; never trust the browser clock for this gate.
+            const publicityEnded = !!lot.awardable;
             actions.push(`<button class="btn btn-accent" type="button" data-action="award-lot" ${publicityEnded ? "" : "disabled"}>${publicityEnded ? "公示期满 · 确认定标" : "公示期未满"}</button>`);
             hint = publicityEnded
                 ? `公示期至 ${formatDateTime(lot.publicityEndAt)}，已届满。系统只能授予评审产生的第一中标候选人。`
-                : `公示期至 ${formatDateTime(lot.publicityEndAt)}。按钮到期后自动可用；即使绕过页面直接调用，服务器也会拒绝未满公示期的定标。`;
+                : `公示期至 ${formatDateTime(lot.publicityEndAt)}。按钮是否可用由服务器时间判定，到期后自动可用；即使绕过页面直接调用，服务器也会拒绝未满公示期的定标。`;
         } else if (lot.manage && (lot.status === "AWARDED" || lot.status === "FAILED")) {
             actions.push(`<button class="btn btn-primary" type="button" data-action="archive-lot">归档并生成快照</button>`);
             hint = lot.status === "AWARDED" ? "归档后将生成项目快照和 SHA-256 摘要，标段进入不可变状态。" : "流标标段可直接归档；归档后进入不可变状态。";
@@ -706,11 +729,13 @@
 
     // ------------------------------------------------------------ actions
     async function applyDetail(detail) {
+        const reqSeq = ++state.detailRequestSeq;
+        state.refreshing = false;
         state.detail = detail;
         state.lotId = detail.lot.id;
         state.lastUpdated = new Date();
-        await loadAuditForDetail();
-        renderDetail();
+        await loadAuditForDetail(reqSeq);
+        if (reqSeq === state.detailRequestSeq) renderDetail();
     }
 
     async function handleAction(action, button) {
@@ -825,10 +850,12 @@
                 headers: { "Idempotency-Key": state.pendingSubmission.idempotencyKey },
                 body: state.pendingSubmission.envelope
             });
-            state.pendingSubmission = null;
             toast(`密封投标已提交：版本 v${receipt.versionNo}，回执哈希 ${shortHash(receipt.ciphertextSha256)}`, "success");
             const detail = await api(`/api/lots/${lotId}`);
             await applyDetail(detail);
+            // Keep the pending envelope/key until both the POST is confirmed and the fresh detail is rendered.
+            // If the follow-up GET fails on the network, the next click reuses the same key and envelope and cannot create v+1.
+            state.pendingSubmission = null;
         } catch (e) {
             if (!e.network) {
                 // A definitive server rejection means this pending idempotency attempt is finished.

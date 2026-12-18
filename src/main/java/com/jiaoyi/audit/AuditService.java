@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -75,7 +76,24 @@ public class AuditService {
         return repository.findHead().map(AuditRepository.ChainHead::lastHash).orElse(ZERO_HASH);
     }
 
-    @Transactional(readOnly = true)
+    /**
+     * Pin the global chain head for a transaction that will append a related
+     * event later (for example archive snapshot + LOT_ARCHIVED). The row lock is
+     * held until commit, so no other lot's audit event can interleave and make
+     * the pinned hash differ from the new event's immediate predecessor.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public String lockHeadForCurrentTransaction() {
+        return repository.lockHead().lastHash();
+    }
+
+    /**
+     * REPEATABLE_READ gives the two reads (all entries, then chain head) one
+     * consistent InnoDB snapshot. Under READ_COMMITTED a concurrent append
+     * between those reads could falsely look like a missing tail. Verification
+     * remains non-blocking for writers because it uses a consistent read.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AuditVerification verify() {
         List<AuditEntry> entries = repository.findAllOrdered();
         String prev = ZERO_HASH;

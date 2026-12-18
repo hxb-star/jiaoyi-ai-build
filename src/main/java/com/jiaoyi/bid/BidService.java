@@ -120,11 +120,12 @@ public class BidService {
         Instant now = timeSource.now().truncatedTo(ChronoUnit.MILLIS);
         Bid bid = bids.findForUpdate(lotId, actor.orgId())
                 .orElseThrow(() -> ApiException.notFound("BID_NOT_FOUND", "尚未提交投标，无法撤回"));
-        if (bid.status() == BidStatus.WITHDRAWN) {
-            return;
-        }
         if (lot.status() != LotStatus.PUBLISHED || !now.isBefore(lot.bidDeadline())) {
             throw ApiException.conflict("BIDDING_CLOSED", "投标已截止或标段不在投标期，不能撤回");
+        }
+        if (bid.status() == BidStatus.WITHDRAWN) {
+            // Repeating a withdrawal is harmless only while the bidding window is still open.
+            return;
         }
         if (bid.status() != BidStatus.SEALED) {
             throw ApiException.conflict("BID_STATE_CONFLICT", "当前投标状态不允许撤回");

@@ -127,8 +127,13 @@ public class LotQueryService {
         ProjectInfo projectInfo = new ProjectInfo(project.id(), project.projectNo(), project.regionCode(),
                 project.name(), project.description(), project.purchaserOrgId(), purchaserName,
                 project.createdBy(), project.createdAt(), project.updatedAt());
+        Instant serverNow = timeSource.now();
         boolean biddingOpen = lot.status() == LotStatus.PUBLISHED
-                && timeSource.now().isBefore(lot.bidDeadline());
+                && serverNow.isBefore(lot.bidDeadline());
+        // Server-authoritative gate for the UI button. A browser clock skew must
+        // never enable/disable award; the award endpoint re-checks under a row lock.
+        boolean awardable = lot.status() == LotStatus.PUBLICITY
+                && lot.publicityEndAt() != null && !serverNow.isBefore(lot.publicityEndAt());
         // Candidate information is only published once the publicity state has
         // committed. EVALUATED is a short internal state; hide its candidate
         // columns until CANDIDATE_PUBLICITY_STARTED actually happens.
@@ -142,7 +147,7 @@ public class LotQueryService {
                 lot.awardedAt(), lot.archivedAt(), visibleCandidateBidId, visibleCandidateSupplierOrgId,
                 visibleCandidatePriceCents, lot.awardedBidId(), lot.awardedSupplierOrgId(),
                 lot.awardPriceCents(), lot.failureReason(), lot.createdAt(), lot.updatedAt(),
-                ProjectAccess.canManage(me, project), biddingOpen);
+                ProjectAccess.canManage(me, project), biddingOpen, awardable);
 
         List<OpeningResultView> openingViews = new ArrayList<>();
         if (lot.status().hasOpeningDisclosure()) {

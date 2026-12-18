@@ -71,7 +71,10 @@ public class ArchiveService {
         }
 
         Instant now = timeSource.now().truncatedTo(ChronoUnit.MILLIS);
-        String auditHeadBeforeArchive = audit.currentHeadHash();
+        // Lock the chain head BEFORE snapshotting and hold it until this transaction
+        // commits. The snapshot's audit head is therefore the immediate predecessor
+        // of LOT_ARCHIVED, with no other lot's events interleaving between them.
+        String auditHeadBeforeArchive = audit.lockHeadForCurrentTransaction();
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("schemaVersion", "1");
         snapshot.put("generatedAt", now.toString());

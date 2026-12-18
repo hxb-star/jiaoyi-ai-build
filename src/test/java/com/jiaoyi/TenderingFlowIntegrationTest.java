@@ -217,6 +217,7 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         // Candidate columns stay hidden until publicity actually starts.
         assertThat(afterEval.path("lot").path("candidateBidId").isNull()).isTrue();
         assertThat(afterEval.path("lot").path("candidatePriceCents").isNull()).isTrue();
+        assertThat(afterEval.path("lot").path("awardable").asBoolean()).isFalse();
         assertThat(afterEval.path("winner").isNull()).isTrue();
         Map<String, JsonNode> evaluatedBySupplier = new java.util.HashMap<>();
         for (JsonNode row : afterEval.path("evaluationResults")) {
@@ -248,6 +249,7 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         assertThat(duringPublicity.path("lot").path("status").asText()).isEqualTo("PUBLICITY");
         assertThat(duringPublicity.path("lot").path("publicityEndAt").asText()).isEqualTo(publicityEnd.toString());
         assertThat(duringPublicity.path("lot").path("candidatePriceCents").asLong()).isEqualTo(800_000L);
+        assertThat(duringPublicity.path("lot").path("awardable").asBoolean()).isFalse();
         assertThat(duringPublicity.path("winner").path("supplierName").asText()).isEqualTo("乙供应商有限公司");
         assertThat(duringPublicity.path("winner").path("priceCents").asLong()).isEqualTo(800_000L);
 
@@ -261,11 +263,13 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         ResultActions earlyAward = postAs("/api/lots/" + lotId + "/award", "buyer");
         earlyAward.andExpect(status().isConflict());
         assertThat(json(earlyAward).path("code").asText()).isEqualTo("PUBLICITY_NOT_ENDED");
+        assertThat(detail("buyer", lotId).path("lot").path("awardable").asBoolean()).isFalse();
         postAs("/api/lots/" + lotId + "/award", "supervisor").andExpect(status().isForbidden());
         postAs("/api/lots/" + lotId + "/award", "supplier_b").andExpect(status().isForbidden());
         assertThat(detail("buyer", lotId).path("lot").path("status").asText()).isEqualTo("PUBLICITY");
 
         clock.set(publicityEnd);
+        assertThat(detail("buyer", lotId).path("lot").path("awardable").asBoolean()).isTrue();
         ResultActions awarded = postAs("/api/lots/" + lotId + "/award", "buyer");
         awarded.andExpect(status().isOk());
         JsonNode awardedJson = json(awarded);
@@ -325,6 +329,11 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
                 "BID_SEALED", "BID_SEALED", "BID_SEALED", "BID_SEALED",
                 "LOT_OPENED", "BID_OPENED", "BID_OPENED", "BID_OPENED",
                 "LOT_EVALUATED", "CANDIDATE_PUBLICITY_STARTED", "LOT_AWARDED", "LOT_ARCHIVED");
+        // The snapshot's pinned audit head is the immediate predecessor of the archive event thanks to the chain-head lock.
+        JsonNode archiveEvent = auditEntries.get(auditEntries.size() - 1);
+        assertThat(archiveEvent.path("action").asText()).isEqualTo("LOT_ARCHIVED");
+        assertThat(archiveEvent.path("prevHash").asText())
+                .isEqualTo(archivedJson.path("archive").path("auditHeadHash").asText());
 
         getAs("/api/audit/verify", "supplier_a").andExpect(status().isForbidden());
         ResultActions verify = getAs("/api/audit/verify", "supervisor");

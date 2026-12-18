@@ -3,7 +3,7 @@
 一个地区、一条采购业务线、最低有效报价自动评审的电子招投标交易核心。  
 技术栈：**JDK 17 + Spring Boot 3.5.15 + MySQL + Spring JDBC + Spring Security**，**不使用 Flyway/Liquibase**，不自动建表；业务时间以数据库 UTC 时钟为准。
 
-> 当前交付：第一阶段可运行 MVP。2026-12-18 在本机完成 `mvn package`，**27 个自动化测试全部通过（真实 MySQL 5.7.30）**，并完成 Node WebCrypto 实机冒烟与无头 Edge 页面冒烟。截图见文末。
+> 当前交付：第一阶段可运行 MVP。2026-12-18 在本机完成 `mvn package`，**28 个自动化测试全部通过（真实 MySQL 5.7.30）**，并完成 Node WebCrypto 实机冒烟与无头 Edge 页面冒烟。截图见文末。
 
 ## 1. 第一阶段做了什么
 
@@ -60,7 +60,7 @@ cd C:\java\workspace\AICoding\jiaoyi-ai_build
 # 1) 启动项目隔离 MySQL（首次会初始化 .local/mysql/data、建立 jiaoyi_ai / jiaoyi_ai_test 与本地账号）
 powershell -ExecutionPolicy Bypass -File scripts\local-mysql.ps1 start
 
-# 2) 运行自动化测试（真实 MySQL 测试库 jiaoyi_ai_test；27 tests）
+# 2) 运行自动化测试（真实 MySQL 测试库 jiaoyi_ai_test；28 tests）
 mvn test
 
 # 3) 启动应用（默认 8080）。也可 mvn -DskipTests package 后 java -jar target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar
@@ -115,6 +115,7 @@ JIAOYI_SEAL_PRIVATE_KEY_PATH=...  # 生产用外部托管的私钥文件/KMS，�
 - 投标接受条件：`lot.status == PUBLISHED && now.isBefore(lot.bidDeadline)`；等于截止时刻即拒绝。
 - 开标条件：标段 `FOR UPDATE` 锁定后检查 `now >= deadline`；未到拒绝、已开过幂等返回。记录 `overdueMillis`，服务重启、调度延迟不会跳过任务：已到期且仍 `PUBLISHED` 的标段在下一次轮询立即补开并记录实际 `openedAt`。
 - 公示截止：`publicity_end_at = 公示开始的服务端时刻 + publicitySeconds`；未到定标拒绝。
+- 页面“确认定标”按钮的可用状态取自服务端查询投影 `awardable`（同样按数据库时钟判断），不使用浏览器时钟；即使绕过页面直接调用 API，服务端仍会在行锁下再次拒绝未满公示期的定标。
 
 ### 3.2 并发与幂等
 
@@ -169,11 +170,14 @@ JIAOYI_SEAL_PRIVATE_KEY_PATH=...  # 生产用外部托管的私钥文件/KMS，�
 - `entry_hash = SHA-256(seq + "\n" + occurredAt.toString() + ... + detailsJson + "\n" + prevHash)`；`audit_chain` 单行保存全局 `last_seq/last_hash`。
 - 追加时 `SELECT ... FROM audit_chain WHERE id=1 FOR UPDATE` 串行化，然后插入日志、更新链头；全部在业务事务内。业务失败回滚时链头与日志一起回滚，不会留下孤立事件。
 - `GET /api/audit/verify` 全量重算并检查连续性、`prev_hash`、`entry_hash` 与链头；返回 `valid`、`totalEntries`、`brokenAtSeq`、当前最后有效 `headHash`。篡改任何字段、删除尾部都会被发现（测试覆盖）。
+- `verify()` 使用只读 `REPEATABLE_READ` 事务，让“读全部日志 + 读链头”处于同一个 InnoDB 一致性快照，并发追加不会造成“条目 N 条、链头 N+1 条”的误报断链；追加方仍使用链头行锁串行化。
 - 第一阶段所有事件实体是标段（项目创建同时创建标段），因此一条 `TENDER_LOT` 时间线可覆盖项目 — 标段 — 投标 — 开标 — 评审 — 公示 — 定标 — 归档。生产应扩大为统一审计服务和外部锚定；本地演示账号权限较大，仅用于开发测试，本仓库**未**用数据库权限强制只读（已在测试中直接 UPDATE/DELETE 模拟越权篡改并检测）。
 
 ### 3.6 归档
 
 `POST /api/lots/{id}/archive` 仅项目采购人、仅 `AWARDED` 或 `FAILED` 状态允许。归档快照字段：`schemaVersion`、`generatedAt`、`regionCode`、`project`、`lot`、`openingRecords`、`evaluationResults`、`auditHeadHashBeforeArchive`。存储 JSON 的原文字节 SHA-256 与归档前审计链头；然后写 `LOT_ARCHIVED` 审计并进入 `ARCHIVED`。归档后 `PUT`、发布、投标、撤回、定标、再次归档（幂等返回原快照）行为如测试所示。
+
+归档事务在生成快照前先锁住全局审计链头并持有到提交，因此快照里的 `auditHeadHash` 是紧接着的 `LOT_ARCHIVED` 事件的直接前驱，不会被其他标段的并发审计插入其间。
 
 ## 4. API 速览
 
@@ -206,7 +210,7 @@ scripts\local-mysql.ps1 start
 mvn test
 ```
 
-2026-12-18 本机 `mvn package` 结果：**Tests run: 27, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS**，并产出可执行 `target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar`。
+2026-12-18 本机 `mvn package` 结果：**Tests run: 28, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS**，并产出可执行 `target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar`。
 
 | 测试类 | 数量 | 验证点 |
 |---|---:|---|
@@ -219,6 +223,7 @@ mvn test
 | `ConcurrencyIntegrationTest` | 3 | 6 并发同 key 只一个版本/一条审计；不同供应商并发全部接受且每供应商只有最新版参与；5 并发开标/评审/公示各只迁移一次 |
 | `EdgeCasesIntegrationTest` | 3 | 撤回→重提版本；篡改密文在开标记无效而不阻塞他人；只有撤回投标导致 FAILED 且可归档不可定标 |
 | `AuditTamperIntegrationTest` | 3 | 改字段、删除尾条、重算本条哈希都会断链并被定位 |
+| `AuditConcurrencyIntegrationTest` | 1 | 另一事务持续追加审计的同时反复校验，不再因 READ COMMITTED 下两次读的间隙误报断链（`verify()` 使用 REPEATABLE_READ 一致性快照） |
 | `WebSurfaceIntegrationTest` | 2 | 静态 SPA 可公网读取（无需登录）、不存在静态资源返回 404 非 500；公钥不含私钥；业务 API 未登录 401 |
 
 除自动化测试外，本次还做了两项实机验证（日志在 `.local/`，已被 git 忽略）：
@@ -260,7 +265,7 @@ jiaoyi-ai-build/
 
 ## 7. 数据库与运维约束
 
-- **不使用 Flyway/Liquibase**。变更做法：新增 `src/main/resources/db/schema/V002__desc.sql` 等纯 SQL，先评审、在测试库演练、由 DBA/发布流程按版本顺序执行并留执行记录；生产 `spring.sql.init.mode=never`，应用不自动建表/改表。测试 profile 仅为了让 27 个集成测试自初始化，使用同一份 `V001__init.sql` 幂等执行。
+- **不使用 Flyway/Liquibase**。变更做法：新增 `src/main/resources/db/schema/V002__desc.sql` 等纯 SQL，先评审、在测试库演练、由 DBA/发布流程按版本顺序执行并留执行记录；生产 `spring.sql.init.mode=never`，应用不自动建表/改表。测试 profile 仅为了让 28 个自动化测试自初始化，使用同一份 `V001__init.sql` 幂等执行。
 - 金额一律 `BIGINT` 分；时间一律 UTC `DATETIME(3)`，JVM 用 `Instant`/UTC `LocalDateTime`；JDBC 连接 `serverTimezone=UTC`。
 - 关键 SQL 的兼容性：使用 `LOCK IN SHARE MODE`（5.7/8.0 均支持）、`ON DUPLICATE KEY UPDATE`、普通 `FOR UPDATE`，**未使用** `SKIP LOCKED` 或窗口函数。测试机器 MySQL 5.7.30；生产推荐 MySQL 8.0。
 - 生产建议：独立运行时数据库账号只授予业务所需权限（审计日志只 `SELECT, INSERT`）；开启备份/PITR；把定时任务告警接入监控；HTTPS 终止与 WAF；限制上传/请求大小；日志脱敏（当前未记录请求体，报价明文从不到服务端直到开标内存处理）。
