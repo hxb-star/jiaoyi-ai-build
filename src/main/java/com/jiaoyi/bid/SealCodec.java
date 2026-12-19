@@ -21,10 +21,10 @@ import org.springframework.stereotype.Component;
 import com.jiaoyi.common.Hashes;
 
 /**
- * Envelope encryption compatible with the browser's WebCrypto API:
- *   payload --AES-256-GCM(random 12-byte IV)--> ciphertext (WebCrypto appends the tag)
- *   raw AES key --RSA-OAEP(SHA-256, MGF1-SHA-256)--> wrappedKey
- * Java's default OAEP MGF1 may be SHA-1, so parameters are always explicit.
+ * 与浏览器 WebCrypto API 兼容的信封加密：
+ *   payload --AES-256-GCM（随机 12 字节 IV）--> ciphertext（WebCrypto 会附加认证标签）
+ *   原始 AES 密钥 --RSA-OAEP(SHA-256, MGF1-SHA-256)--> wrappedKey
+ * Java 默认的 OAEP MGF1 可能使用 SHA-1，因此这里始终显式指定参数。
  */
 @Component
 public class SealCodec {
@@ -44,7 +44,7 @@ public class SealCodec {
         this.keys = keys;
     }
 
-    /** Validates shape, decodes once and returns canonical Base64, rejecting malformed/oversized envelopes. */
+    /** 校验结构，只解码一次并返回规范的 Base64；格式错误或超长的信封会被拒绝。 */
     public SealedEnvelope normalizeAndValidate(SealedEnvelope raw) {
         if (raw == null) {
             throw new InvalidSealedEnvelopeException("缺少密封投标信封");
@@ -78,12 +78,12 @@ public class SealCodec {
     }
 
     /**
-     * @throws SealKeyUnavailableException if the stored envelope needs another custody key
-     * @throws BidDecryptionException if the bidder's ciphertext or wrapped key is corrupt/tampered
+     * @throws SealKeyUnavailableException 如果已存储的信封需要使用另一个托管密钥
+     * @throws BidDecryptionException 如果投标人的密文或 wrappedKey 已损坏或被篡改
      */
     public byte[] unseal(SealedEnvelope envelope) {
         if (!keys.keyId().equals(envelope.keyId())) {
-            // This is a system/key-rotation problem, not a bidder fault: propagate and roll back opening.
+            // 这属于系统或密钥轮换问题，而非投标人的错误：应向上传播异常并回滚整个开标。
             throw new SealKeyUnavailableException("投标信封 keyId 与当前开标密钥不一致，需恢复对应托管密钥");
         }
         try {
@@ -112,8 +112,8 @@ public class SealCodec {
     }
 
     /**
-     * Client-side helper used by tests and API clients. The browser performs the
-     * equivalent WebCrypto operations; plaintext is never sent to the server here.
+     * 供测试和 API 客户端使用的客户端辅助方法。浏览器侧执行等价的
+     * WebCrypto 操作；此处绝不会把明文发送给服务端。
      */
     public SealedEnvelope encryptForClient(byte[] plaintext, RSAPublicKey publicKey, String keyId) {
         if (plaintext.length > MAX_PLAINTEXT_BYTES) {

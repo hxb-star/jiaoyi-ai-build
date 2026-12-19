@@ -1,36 +1,61 @@
 package com.jiaoyi.organization;
 
-import java.util.List;
+import java.time.Instant;
 import java.util.Optional;
 
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.jiaoyi.persistence.entity.OrganizationEntity;
+import com.jiaoyi.persistence.mapper.OrganizationMapper;
 
 @Repository
 public class OrganizationRepository {
 
-    private final JdbcTemplate jdbc;
+    private final OrganizationMapper organizations;
 
-    public OrganizationRepository(JdbcTemplate jdbc) {
-        this.jdbc = jdbc;
+    public OrganizationRepository(OrganizationMapper organizations) {
+        this.organizations = organizations;
     }
 
     public Optional<Organization> findById(long id) {
-        List<Organization> rows = jdbc.query(
-                "SELECT id, region_code, name, org_type, credit_code, enabled "
-                        + "FROM organization WHERE id = ?",
-                (rs, rowNum) -> new Organization(
-                        rs.getLong("id"),
-                        rs.getString("region_code"),
-                        rs.getString("name"),
-                        rs.getString("org_type"),
-                        rs.getString("credit_code"),
-                        rs.getInt("enabled") == 1),
-                id);
-        return rows.stream().findFirst();
+        return Optional.ofNullable(organizations.selectById(id)).map(OrganizationRepository::toDomain);
+    }
+
+    public Optional<Organization> findByCreditCode(String creditCode) {
+        OrganizationEntity entity = organizations.selectOne(
+                new LambdaQueryWrapper<OrganizationEntity>().eq(OrganizationEntity::getCreditCode, creditCode));
+        return Optional.ofNullable(entity).map(OrganizationRepository::toDomain);
+    }
+
+    /** 新增组织并返回数据库生成的主键。 */
+    public long insert(String regionCode, String name, String orgType, String creditCode, boolean enabled,
+                       Instant createdAt) {
+        OrganizationEntity entity = new OrganizationEntity();
+        entity.setRegionCode(regionCode);
+        entity.setName(name);
+        entity.setOrgType(orgType);
+        entity.setCreditCode(creditCode);
+        entity.setEnabled(enabled);
+        entity.setCreatedAt(createdAt);
+        organizations.insert(entity);
+        if (entity.getId() == null) {
+            throw new IllegalStateException("创建组织后未取得主键");
+        }
+        return entity.getId();
     }
 
     public String nameOf(long id) {
         return findById(id).map(Organization::name).orElse("未知组织#" + id);
+    }
+
+    private static Organization toDomain(OrganizationEntity entity) {
+        return new Organization(
+                entity.getId(),
+                entity.getRegionCode(),
+                entity.getName(),
+                entity.getOrgType(),
+                entity.getCreditCode(),
+                Boolean.TRUE.equals(entity.getEnabled()));
     }
 }

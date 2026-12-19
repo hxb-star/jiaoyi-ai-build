@@ -1,9 +1,9 @@
 # jiaoyi-ai-build · 小额采购交易系统（第一阶段）
 
 一个地区、一条采购业务线、最低有效报价自动评审的电子招投标交易核心。  
-技术栈：**JDK 17 + Spring Boot 3.5.15 + MySQL + Spring JDBC + Spring Security**，**不使用 Flyway/Liquibase**，不自动建表；业务时间以数据库 UTC 时钟为准。
+技术栈：**JDK 17 + Spring Boot 3.5.15 + MySQL + MyBatis-Plus 3.5.17 + Spring Security**，**不使用 Flyway/Liquibase**，不自动建表；业务时间以数据库 UTC 时钟为准。
 
-> 当前交付：第一阶段可运行 MVP。2026-12-18 在本机完成 `mvn package`，**28 个自动化测试全部通过（真实 MySQL 5.7.30）**，并完成 Node WebCrypto 实机冒烟与无头 Edge 页面冒烟。截图见文末。
+> 当前交付：第一阶段可运行 MVP。2026-12-19 数据访问已迁移到 MyBatis-Plus 3.5.17，并在本机完成 `mvn package`，**32 个自动化测试全部通过（真实 MySQL 5.7.30）**；Node WebCrypto 实机冒烟与无头 Edge 页面冒烟已于 2026-12-18 完成。截图见文末。
 
 ## 1. 第一阶段做了什么
 
@@ -50,17 +50,17 @@
 - Maven 3.9+
 - MySQL 5.7+ 或 8.0（推荐 8.0；本次自动化测试在 MySQL 5.7.30 上完成，SQL 不使用仅 8.0 才有的语法）
 
-### 一键本地演示（隔离 MySQL，端口 3307）
+### 本地演示（本机 MySQL，端口 3306）
 
-项目默认连接本机隔离的演示 MySQL：`127.0.0.1:3307`，不碰本机 3306 的服务。仓库自带本地脚本，把数据放在被 `.gitignore` 忽略的 `.local/`：
+项目默认连接本机 MySQL 服务：`127.0.0.1:3306`，使用数据库 `jiaoyi_ai`（应用）和 `jiaoyi_ai_test`（测试），默认应用账号为 `jiaoyi` / `jiaoyi_local_demo`（可用环境变量覆盖）。启动前请确认本机 3306 的 MySQL 服务已运行，且上述数据库和账号已存在：
 
 ```powershell
-cd C:\java\workspace\AICoding\jiaoyi-ai_build
+cd C:\java\workspace\AICoding\jiaoyi-ai-build
 
-# 1) 启动项目隔离 MySQL（首次会初始化 .local/mysql/data、建立 jiaoyi_ai / jiaoyi_ai_test 与本地账号）
-powershell -ExecutionPolicy Bypass -File scripts\local-mysql.ps1 start
+# 1) 确认本机 3306 的 MySQL 服务正在运行（Windows 服务名 mysql）
+Get-Service mysql
 
-# 2) 运行自动化测试（真实 MySQL 测试库 jiaoyi_ai_test；28 tests）
+# 2) 运行自动化测试（真实 MySQL 测试库 jiaoyi_ai_test；32 tests）
 mvn test
 
 # 3) 启动应用（默认 8080）。也可 mvn -DskipTests package 后 java -jar target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar
@@ -69,11 +69,11 @@ mvn spring-boot:run
 
 打开 <http://127.0.0.1:8080>。
 
-`scripts/local-mysql.ps1` 默认使用本机的 `C:\soft\MySQL\mysql-5.7.30-winx64`，换机器用 `-MySqlHome <你的MySQL根目录>`；停止用 `scripts\local-mysql.ps1 stop`。脚本只负责本地开发和演示，生产请由 DBA 用正式账号执行 SQL。
+> 旧的项目隔离 MySQL 辅助脚本 `scripts/local-mysql.ps1` 仅作为可选工具保留：它默认启动独立的 3307 实例（数据位于 `.local/mysql`），**不再被应用或测试的默认配置使用**，也不是启动本机 3306 服务的方式。生产请由 DBA 用正式账号执行 SQL。
 
 ### 使用你自己的 MySQL
 
-先按版本顺序执行 `src/main/resources/db/schema/V*.sql`（当前只有 `V001__init.sql`，幂等、可重复执行建表部分；**无 Flyway、无 Liquibase、无应用自动建表**）。然后通过环境变量覆盖：
+默认配置已指向 `127.0.0.1:3306`。在全新的 MySQL 上部署时，先按版本顺序执行 `src/main/resources/db/schema/V*.sql`（当前只有 `V001__init.sql`，幂等、可重复执行建表部分；**无 Flyway、无 Liquibase、无应用自动建表**）并给应用账号授予 `jiaoyi_ai` / `jiaoyi_ai_test` 的权限，然后按需通过环境变量覆盖：
 
 ```
 JIAOYI_DB_URL=jdbc:mysql://127.0.0.1:3306/jiaoyi_ai?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true
@@ -100,6 +100,8 @@ JIAOYI_SEAL_PRIVATE_KEY_PATH=...  # 生产用外部托管的私钥文件/KMS，�
 ### 三分钟走一遍
 
 1. `buyer` 登录 → 新建采购项目 → 填名称、最高限价（元）、公示期（可先填 5–10 秒）、截止时间（本地时间，至少留出几十秒）→ 保存草稿 → 发布招标。
+
+    (项目里的公示期，是自动评审产生第一中标候选人之后、采购人正式定标之前的“中标候选人公示等待期”, 它模拟招投标中的候选人公示监督环节。但当前 MVP 只实现了“公开候选人 + 时间门槛”，尚未实现异议投诉及其对定标的阻断)
 2. 换浏览器隐私窗口或无痕窗口分别用 `supplier_a`、`supplier_b`、`supplier_c` 登录 → 打开项目 → 在“提交密封投标”填写报价（比如 8500、8000、12000；最高限价 10000）→ 点击“加密并提交密封投标”。`supplier_a` 可再提交一次 8300，页面显示版本 v2，旧版本保留但不参与开标。开标前页面和接口都看不到任何人报价。
 3. 回到 `buyer` 窗口，到点后点击“刷新状态”（或等页面轮询）：应看到自动开标记录、评审结果（甲 8300 为第一中标候选人、丙 12000 超过最高限价无效）、候选人公示。
 4. 公示期未满时按钮是“公示期未满”；期满后变为可点击的“公示期满 · 确认定标”。点击定标 → 点击归档 → 查看归档快照 SHA-256、审计时间线和“全局审计链有效”。
@@ -109,7 +111,14 @@ JIAOYI_SEAL_PRIVATE_KEY_PATH=...  # 生产用外部托管的私钥文件/KMS，�
 
 ## 3. 关键实现说明
 
-### 3.1 时间与截止边界
+### 3.1 数据访问（MyBatis-Plus）
+
+- 生产代码统一通过 **MyBatis-Plus 3.5.17**（`mybatis-plus-spring-boot3-starter`）访问 MySQL：每张表一个带 `@TableName`/`@TableId` 的实体和一个继承 `BaseMapper` 的 Mapper，领域层的 record 与 Repository 接口保持不变。生产代码不再直接使用 `JdbcTemplate`；仅测试夹具和篡改模拟保留原始 JDBC。
+- 单表增删改查、排序查询与条件更新使用 `LambdaQueryWrapper`/`LambdaUpdateWrapper`；状态迁移仍带“期望当前状态”条件，并用 `setSql("version = version + 1")` 原子递增版本号。
+- `FOR UPDATE`、`LOCK IN SHARE MODE`、`ON DUPLICATE KEY UPDATE`、联表查询与自定义排序保留为 Mapper 上的 `@Select`/`@Insert` 显式 SQL，继续使用 MySQL 5.7/8.0 都支持的语法，事务与并发语义与原实现一致。
+- 实体中的 `Instant` 由 `UtcInstantTypeHandler` 按 UTC 与 `DATETIME(3)` 互转（通过 `mybatis-plus.type-handlers-package` 注册），不依赖 JVM 或数据库会话的默认时区。
+
+### 3.2 时间与截止边界
 
 - `TimeSource` 是唯一业务时钟。生产 `DbTimeSource` 每次查询 MySQL `UTC_TIMESTAMP(3)`，因此多应用节点共用同一个数据库判定截止时间、开标时间和公示截止时间。测试用 `MutableClock` 精确控制到毫秒。
 - 投标接受条件：`lot.status == PUBLISHED && now.isBefore(lot.bidDeadline)`；等于截止时刻即拒绝。
@@ -117,7 +126,18 @@ JIAOYI_SEAL_PRIVATE_KEY_PATH=...  # 生产用外部托管的私钥文件/KMS，�
 - 公示截止：`publicity_end_at = 公示开始的服务端时刻 + publicitySeconds`；未到定标拒绝。
 - 页面“确认定标”按钮的可用状态取自服务端查询投影 `awardable`（同样按数据库时钟判断），不使用浏览器时钟；即使绕过页面直接调用 API，服务端仍会在行锁下再次拒绝未满公示期的定标。
 
-### 3.2 并发与幂等
+#### 什么是 UTC 时间点
+
+UTC（协调世界时）是全球统一的时间参考系。**UTC 时间点**是指在 UTC 时间轴上指向的具体某一刻，与所在国家、时区、夏令时无关。例如 `2026-12-19T12:00:00Z`（`Z` 表示 UTC）是一个确定的时刻：它等于北京时间 12 月 19 日 20:00、东京时间 21:00、纽约冬令时 07:00。程序里强调“时间点”而非“不带时区的日期时间”，是因为服务器和用户可能分布在不同时区；如果只保存 `2026-12-19 12:00:00` 这类无时区值，各方会按各自时区理解，投标截止、公示截止等判定就会失真。
+
+#### 为什么使用 `Instant` 而不是 `LocalDateTime`
+
+- **语义匹配**：`createdAt`、`updatedAt`、`bidDeadline`、`publicityEndAt` 等字段表达的都是绝对时间点；`Instant` 内部就是 UTC 时间轴上的一个点，含义与业务一致。`LocalDateTime` 不带时区，同一个值在不同服务器时区下会指向不同时刻，跨时区部署或夏令时切换时容易产生歧义。
+- **存储与读取一致**：数据库统一以 `DATETIME(3)` 保存 UTC 墙钟值，JDBC 连接配置 `serverTimezone=UTC`，MyBatis-Plus 通过 `UtcInstantTypeHandler` 按 UTC 与 `DATETIME(3)` 互转；`Instant` 与之一一对应，不依赖 JVM 或数据库会话的默认时区。
+- **比较与计算安全**：截止判定（如 `now.isBefore(lot.bidDeadline())`）、公示时长计算、审计事件时间等都在同一 UTC 时间轴上比较，结果确定，不会因部署环境时区变化而改变；序列化为 ISO-8601 时也自带 `Z` 标识。
+- **适用边界**：`LocalDateTime` 适合表达“不带时区的业务本地时间”（如营业时间、节假日排班）。本项目所有时间都要跨地域一致、可审计、可追溯，因此统一使用 UTC 时间点 `Instant`；展示给用户时再按用户本地时区格式化。
+
+### 3.3 并发与幂等
 
 核心不变量：**同一投标要么在开标锁之前提交并出现在开标记录，要么开标之后被拒绝；重试不能产生第二次状态迁移、第二个版本或第二条审计事件。**
 
@@ -131,7 +151,7 @@ JIAOYI_SEAL_PRIVATE_KEY_PATH=...  # 生产用外部托管的私钥文件/KMS，�
   - 新 key：生成下一版本并回执 `versionNo`、`submittedAt`、`ciphertextSha256`。
 - 定时 worker 只是触发器：每 `app.jobs.poll-interval-ms`（默认 1000ms）扫描到期记录并调用事务服务；单条异常只记录日志，原状态保留等待下次重试；重复调用/多节点同时调用由上述行锁和状态检查消解。
 
-### 3.3 密封信封格式（v1）
+### 3.4 密封信封格式（v1）
 
 公开端点：`GET /api/seal/public-key`（无需登录）
 
@@ -156,7 +176,7 @@ JIAOYI_SEAL_PRIVATE_KEY_PATH=...  # 生产用外部托管的私钥文件/KMS，�
 
 `POST /api/lots/{id}/bids/withdraw` 在截止前撤回当前投标（`WITHDRAWN`）；撤回后仍可在截止前重新提交新版本。撤回/重提都写审计。
 
-### 3.4 评审规则 `LOWEST_PRICE_V1`
+### 3.5 评审规则 `LOWEST_PRICE_V1`
 
 - 只有当前状态 `OPENED` 且绑定的规则代码为该值时才能自动评审。规则代码在发布时随标段冻结，没有“改规则再评一次”的接口。
 - 输入是开标固化的 `bid_opening`（开标密文结果和载荷有效性）+ 被开启版本的 `submittedAt`；评审不再读任何可变业务字段。
@@ -164,7 +184,7 @@ JIAOYI_SEAL_PRIVATE_KEY_PATH=...  # 生产用外部托管的私钥文件/KMS，�
 - 结果逐条写 `evaluation_result`，投标状态更新为 `VALID/INVALID`，标段状态和候选字段、审计记录同事务提交；重试为幂等 no-op。评标不做浮点运算。最高限价本身可中标（`≤`）。
 - 候选字段只在进入公示后对 API 可见；短暂内部状态 `EVALUATED` 期间只公开评审结果，不提前暴露候选/中标信息。
 
-### 3.5 审计链
+### 3.6 审计链
 
 - 每条审计字段：`seq`（从 1 连续递增）、`occurred_at`（UTC，毫秒精度）、`actor_id/actor_username`（自动任务为 `SYSTEM`）、`action`、`entity_type='TENDER_LOT'`、`entity_id`（标段 ID）、`details_json`（稳定的字段顺序）、`prev_hash`、`entry_hash`。
 - `entry_hash = SHA-256(seq + "\n" + occurredAt.toString() + ... + detailsJson + "\n" + prevHash)`；`audit_chain` 单行保存全局 `last_seq/last_hash`。
@@ -173,7 +193,7 @@ JIAOYI_SEAL_PRIVATE_KEY_PATH=...  # 生产用外部托管的私钥文件/KMS，�
 - `verify()` 使用只读 `REPEATABLE_READ` 事务，让“读全部日志 + 读链头”处于同一个 InnoDB 一致性快照，并发追加不会造成“条目 N 条、链头 N+1 条”的误报断链；追加方仍使用链头行锁串行化。
 - 第一阶段所有事件实体是标段（项目创建同时创建标段），因此一条 `TENDER_LOT` 时间线可覆盖项目 — 标段 — 投标 — 开标 — 评审 — 公示 — 定标 — 归档。生产应扩大为统一审计服务和外部锚定；本地演示账号权限较大，仅用于开发测试，本仓库**未**用数据库权限强制只读（已在测试中直接 UPDATE/DELETE 模拟越权篡改并检测）。
 
-### 3.6 归档
+### 3.7 归档
 
 `POST /api/lots/{id}/archive` 仅项目采购人、仅 `AWARDED` 或 `FAILED` 状态允许。归档快照字段：`schemaVersion`、`generatedAt`、`regionCode`、`project`、`lot`、`openingRecords`、`evaluationResults`、`auditHeadHashBeforeArchive`。存储 JSON 的原文字节 SHA-256 与归档前审计链头；然后写 `LOT_ARCHIVED` 审计并进入 `ARCHIVED`。归档后 `PUT`、发布、投标、撤回、定标、再次归档（幂等返回原快照）行为如测试所示。
 
@@ -203,14 +223,13 @@ JIAOYI_SEAL_PRIVATE_KEY_PATH=...  # 生产用外部托管的私钥文件/KMS，�
 
 ## 5. 自动化验证
 
-命令（真实 MySQL 5.7.30，数据库 `jiaoyi_ai_test`，端口 3307）：
+命令（真实 MySQL 5.7.30，数据库 `jiaoyi_ai_test`，端口 3306；确保本机 MySQL 服务已运行）：
 
 ```powershell
-scripts\local-mysql.ps1 start
 mvn test
 ```
 
-2026-12-18 本机 `mvn package` 结果：**Tests run: 28, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS**，并产出可执行 `target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar`。
+2026-12-19 本机 `mvn package` 结果：**Tests run: 32, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS**，并产出可执行 `target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar`。新增的 4 个测试覆盖 MyBatis-Plus Mapper 装配、生产组件不直接依赖 `JdbcTemplate`、数据库 UTC 时钟读取以及演示数据幂等初始化。
 
 | 测试类 | 数量 | 验证点 |
 |---|---:|---|
@@ -235,13 +254,13 @@ mvn test
 
 ```
 jiaoyi-ai-build/
-├─ pom.xml                               JDK 17 / Spring Boot 3.5.15 / MySQL Connector/J 8.0.33
+├─ pom.xml                               JDK 17 / Spring Boot 3.5.15 / MyBatis-Plus 3.5.17 / MySQL Connector/J 8.0.33
 ├─ README.md
 ├─ docs/
 │  ├─ superpowers/plans/2026-12-18-phase1-mvp.md   实现计划与验收范围
 │  └─ screenshots/                      无头 Edge 实机截图（登录、密封、公示结果、归档审计）
 ├─ scripts/
-│  ├─ local-mysql.ps1                   项目隔离 MySQL 启停 + 幂等执行版本化 SQL
+│  ├─ local-mysql.ps1                   可选：项目隔离 MySQL（3307）启停 + 幂等执行版本化 SQL
 │  └─ smoke-live.mjs                    真实服务 + Node WebCrypto 端到端冒烟
 └─ src/
    ├─ main/java/com/jiaoyi/
@@ -253,6 +272,7 @@ jiaoyi-ai-build/
    │  ├─ opening/ evaluation/           开标、最低价纯函数评审、结果持久化
    │  ├─ lifecycle/ archive/            公示、定标、自动 worker、归档快照
    │  ├─ audit/                         append-only SHA-256 哈希链
+   │  ├─ persistence/                   MyBatis-Plus 实体、BaseMapper、显式 SQL Mapper 与 UTC 时间类型处理器
    │  └─ web/                           REST 控制器、DTO、角色化查询投影
    ├─ main/resources/
    │  ├─ application.yml                端口 8080、DB/演示/密钥/任务配置
@@ -265,8 +285,8 @@ jiaoyi-ai-build/
 
 ## 7. 数据库与运维约束
 
-- **不使用 Flyway/Liquibase**。变更做法：新增 `src/main/resources/db/schema/V002__desc.sql` 等纯 SQL，先评审、在测试库演练、由 DBA/发布流程按版本顺序执行并留执行记录；生产 `spring.sql.init.mode=never`，应用不自动建表/改表。测试 profile 仅为了让 28 个自动化测试自初始化，使用同一份 `V001__init.sql` 幂等执行。
-- 金额一律 `BIGINT` 分；时间一律 UTC `DATETIME(3)`，JVM 用 `Instant`/UTC `LocalDateTime`；JDBC 连接 `serverTimezone=UTC`。
+- **不使用 Flyway/Liquibase**。变更做法：新增 `src/main/resources/db/schema/V002__desc.sql` 等纯 SQL，先评审、在测试库演练、由 DBA/发布流程按版本顺序执行并留执行记录；生产 `spring.sql.init.mode=never`，应用不自动建表/改表。测试 profile 仅为了让 32 个自动化测试自初始化，使用同一份 `V001__init.sql` 幂等执行。
+- 金额一律 `BIGINT` 分；时间一律 UTC `DATETIME(3)`，JVM 用 `Instant`/UTC `LocalDateTime`；JDBC 连接 `serverTimezone=UTC`，MyBatis-Plus 通过 `UtcInstantTypeHandler` 按 UTC 读写时间。
 - 关键 SQL 的兼容性：使用 `LOCK IN SHARE MODE`（5.7/8.0 均支持）、`ON DUPLICATE KEY UPDATE`、普通 `FOR UPDATE`，**未使用** `SKIP LOCKED` 或窗口函数。测试机器 MySQL 5.7.30；生产推荐 MySQL 8.0。
 - 生产建议：独立运行时数据库账号只授予业务所需权限（审计日志只 `SELECT, INSERT`）；开启备份/PITR；把定时任务告警接入监控；HTTPS 终止与 WAF；限制上传/请求大小；日志脱敏（当前未记录请求体，报价明文从不到服务端直到开标内存处理）。
 - 本次没有做压测/容量基准；并发测试证明的是争用下的状态与幂等正确性（6 并发重试、5 并发状态迁移），不代表生产 QPS/持久容量。

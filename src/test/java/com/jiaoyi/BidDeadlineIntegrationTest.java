@@ -36,14 +36,14 @@ class BidDeadlineIntegrationTest extends IntegrationTestBase {
         assertThat(receipt.path("versionNo").asInt()).isEqualTo(1);
         assertThat(receipt.path("submittedAt").asText()).isEqualTo(lastValidMoment.toString());
 
-        // Opening cannot happen early even though every bidder has already submitted.
+        // 即使所有投标人都已经提交，也不能提前开标。
         assertThatThrownBy(() -> openingService.openLot(lotId))
                 .isInstanceOfSatisfying(ApiException.class,
                         e -> assertThat(e.code()).isEqualTo("OPEN_NOT_DUE"));
         assertThat(jdbc.queryForObject("SELECT status FROM tender_lot WHERE id = ?", String.class, lotId))
                 .isEqualTo("PUBLISHED");
 
-        // Exactly at deadline: new submission rejected and its would-be bid row rolled back.
+        // 恰好到达截止时间：新的提交被拒绝，原本将创建的投标记录行也会被回滚。
         clock.set(deadline);
         ResultActions late = submitEnvelope("supplier_b", lotId, "idem-b-boundary-01", envelopeFor(790_000));
         late.andExpect(status().isConflict());
@@ -53,7 +53,7 @@ class BidDeadlineIntegrationTest extends IntegrationTestBase {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM bid_revision", Integer.class)).isEqualTo(1);
         assertThat(auditCount("BID_SEALED")).isEqualTo(1);
 
-        // Retrying an already-accepted request with the same key/envelope is still the original receipt.
+        // 使用相同的幂等键和信封重试一个已被接受的请求，仍然返回原始回执。
         ResultActions replay = submitEnvelope("supplier_a", lotId, "idem-a-boundary-01", envelopeA);
         replay.andExpect(status().isOk());
         assertThat(json(replay)).isEqualTo(receipt);

@@ -24,10 +24,10 @@ import com.jiaoyi.opening.OpeningRecord;
 import com.jiaoyi.opening.OpeningRepository;
 
 /**
- * Deterministic automatic evaluation of an opened lot. Rule version is frozen on
- * the lot at publication; inputs are the immutable opening records plus the
- * submittedAt of the opened revision. Evaluation rows, bid outcomes, lot state
- * and audit commit atomically; retry is a no-op after EVALUATED/FAILED.
+ * 对已开标标段执行确定性的自动评审。评审规则版本在标段发布时冻结；
+ * 输入为不可变的开标记录，以及被开启版本的 submittedAt。
+ * 评审记录、投标结果、标段状态和审计记录在同一事务中原子提交；
+ * 状态为 EVALUATED/FAILED 后，重试是空操作。
  */
 @Service
 public class EvaluationService {

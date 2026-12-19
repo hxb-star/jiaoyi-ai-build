@@ -1,65 +1,50 @@
 package com.jiaoyi.evaluation;
 
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
+
+import com.jiaoyi.persistence.entity.EvaluationResultEntity;
+import com.jiaoyi.persistence.mapper.EvaluationResultMapper;
 
 @Repository
 public class EvaluationRepository {
 
-    private static final RowMapper<EvaluationResult> MAPPER = new RowMapper<>() {
-        @Override
-        public EvaluationResult mapRow(ResultSet rs, int rowNum) throws SQLException {
-            long priceValue = rs.getLong("price_cents");
-            Long price = rs.wasNull() ? null : priceValue;
-            int rankValue = rs.getInt("rank_no");
-            Integer rank = rs.wasNull() ? null : rankValue;
-            return new EvaluationResult(
-                    rs.getLong("id"),
-                    rs.getLong("lot_id"),
-                    rs.getLong("bid_id"),
-                    rs.getLong("supplier_org_id"),
-                    rs.getString("outcome"),
-                    price,
-                    rs.getString("reason"),
-                    rank,
-                    instant(rs, "evaluated_at"));
-        }
-    };
+    private final EvaluationResultMapper evaluations;
 
-    private final JdbcTemplate jdbc;
-
-    public EvaluationRepository(JdbcTemplate jdbc) {
-        this.jdbc = jdbc;
+    public EvaluationRepository(EvaluationResultMapper evaluations) {
+        this.evaluations = evaluations;
     }
 
     public void insert(long lotId, long bidId, long supplierOrgId, String outcome, Long priceCents,
                        String reason, Integer rankNo, Instant evaluatedAt) {
-        jdbc.update(
-                "INSERT INTO evaluation_result "
-                        + "(lot_id, bid_id, supplier_org_id, outcome, price_cents, reason, rank_no, evaluated_at) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                lotId, bidId, supplierOrgId, outcome, priceCents, reason, rankNo,
-                LocalDateTime.ofInstant(evaluatedAt, ZoneOffset.UTC));
+        EvaluationResultEntity entity = new EvaluationResultEntity();
+        entity.setLotId(lotId);
+        entity.setBidId(bidId);
+        entity.setSupplierOrgId(supplierOrgId);
+        entity.setOutcome(outcome);
+        entity.setPriceCents(priceCents);
+        entity.setReason(reason);
+        entity.setRankNo(rankNo);
+        entity.setEvaluatedAt(evaluatedAt);
+        evaluations.insert(entity);
     }
 
     public List<EvaluationResult> findByLot(long lotId) {
-        return jdbc.query(
-                "SELECT id, lot_id, bid_id, supplier_org_id, outcome, price_cents, reason, rank_no, evaluated_at "
-                        + "FROM evaluation_result WHERE lot_id = ? "
-                        + "ORDER BY CASE WHEN rank_no IS NULL THEN 1 ELSE 0 END, rank_no, bid_id",
-                MAPPER, lotId);
+        return evaluations.selectByLotOrdered(lotId).stream().map(EvaluationRepository::toDomain).toList();
     }
 
-    private static Instant instant(ResultSet rs, String column) throws SQLException {
-        LocalDateTime value = rs.getObject(column, LocalDateTime.class);
-        return value == null ? null : value.toInstant(ZoneOffset.UTC);
+    private static EvaluationResult toDomain(EvaluationResultEntity entity) {
+        return new EvaluationResult(
+                entity.getId(),
+                entity.getLotId(),
+                entity.getBidId(),
+                entity.getSupplierOrgId(),
+                entity.getOutcome(),
+                entity.getPriceCents(),
+                entity.getReason(),
+                entity.getRankNo(),
+                entity.getEvaluatedAt());
     }
 }

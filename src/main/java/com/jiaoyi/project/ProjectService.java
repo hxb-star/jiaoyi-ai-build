@@ -25,9 +25,9 @@ import com.jiaoyi.lot.LotStatus;
 import com.jiaoyi.lot.TenderLot;
 
 /**
- * Project + its single lot draft lifecycle. Published commercial terms
- * (ceiling price, deadline, publicity seconds, rule code) are frozen:
- * only DRAFT can be edited. This is the first line of rule-version integrity.
+ * 项目及其唯一标段的草稿生命周期。已发布的商务条款
+ * （最高限价、投标截止时间、公示秒数、规则代码）会被冻结：
+ * 只有 DRAFT 状态可以编辑。这是保障规则版本完整性的第一道防线。
  */
 @Service
 public class ProjectService {

@@ -27,14 +27,13 @@ import com.jiaoyi.lot.LotStatus;
 import com.jiaoyi.lot.TenderLot;
 
 /**
- * Automatic opening. The lot row is the mutex: opening holds FOR UPDATE from
- * before reading bids until commit. Together with the shared lock taken by
- * BidService, every sealed bid is either committed before opening reads it and
- * is included, or arrives after the state change and is rejected as late.
+ * 自动开标。标段行就是互斥锁：开标从读取投标之前起持有 FOR UPDATE，
+ * 直到事务提交。结合 BidService 所取的共享锁，每份密封投标要么在开标读取前
+ * 已提交并被纳入，要么在状态变更后才到达并按逾期提交被拒绝。
  *
- * All writes and audit entries are one transaction. A crash rolls everything
- * back; a retry starts from PUBLISHED. Once committed, status != PUBLISHED and
- * retries are harmless no-ops.
+ * 所有写入和审计记录都在同一个事务中。进程崩溃会回滚全部操作，
+ * 重试从 PUBLISHED 状态重新开始。一旦提交，status != PUBLISHED，
+ * 后续重试都是无害的空操作。
  */
 @Service
 public class OpeningService {
@@ -98,8 +97,8 @@ public class OpeningService {
                 event.put("outcome", "DECRYPTED");
                 event.put("priceCents", parsed.payload().priceCents());
             } catch (SealKeyUnavailableException e) {
-                // Custody/key-rotation fault: fail and roll back the whole opening for later retry.
-                // Never misclassify every bid as invalid because of an operational key problem.
+                // 密钥托管或密钥轮换故障：应让整个开标失败并回滚，以便稍后重试。
+                // 绝不能因为运维层面的密钥问题，就把全部投标误判为无效。
                 throw e;
             } catch (BidDecryptionException | InvalidBidPayloadException e) {
                 String reason = truncate(e.getMessage());

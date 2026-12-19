@@ -56,7 +56,7 @@
         detailRequestSeq: 0
     };
 
-    // ------------------------------------------------------------ helpers
+    // ------------------------------------------------------------ 辅助函数
     function esc(value) {
         return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
             "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -151,7 +151,7 @@
         node.hidden = !message;
     }
 
-    // ------------------------------------------------------------ API & auth
+    // ------------------------------------------------------------ API 与认证
     async function api(path, options) {
         const opts = Object.assign({}, options || {});
         const headers = Object.assign({}, opts.headers || {});
@@ -234,13 +234,13 @@
         $("#new-lot-btn").hidden = state.me.role !== "PURCHASER";
     }
 
-    // ------------------------------------------------------------ list view
+    // ------------------------------------------------------------ 列表视图
     async function loadLots() {
         const seq = ++state.listRequestSeq;
         if (state.view === "list") showError("#list-error", "");
         try {
             const lots = await api("/api/lots");
-            // A slow list response must not pull the user out of a detail view opened meanwhile.
+            // 响应较慢的列表请求不得把用户从期间已打开的详情视图中拉走。
             if (seq !== state.listRequestSeq || state.view !== "list") return;
             state.lots = lots;
             renderList();
@@ -329,7 +329,7 @@
         window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
-    // ------------------------------------------------------------ detail
+    // ------------------------------------------------------------ 详情
     function captureBidDraft() {
         const form = $("#bid-form");
         if (!form) return null;
@@ -377,8 +377,8 @@
                 if (e.status === 401) forceLogout("登录状态已失效，请重新登录");
             }
         } finally {
-            // Only the newest request may clear the in-flight flag; an older response
-            // finishing late must not let polling believe the newest fetch has ended.
+            // 只有最新的请求才能清除“请求进行中”标记；较早的响应
+            // 若迟到完成，不得让轮询误以为最新一次请求已经结束。
             if (reqSeq === state.detailRequestSeq) state.refreshing = false;
         }
     }
@@ -446,7 +446,7 @@
             actions.push(`<button class="btn btn-primary" type="button" data-action="publish-lot">发布招标</button>`);
             hint = "发布后投标截止时间、最高限价、公示期和评审规则全部冻结，不能再改。";
         } else if (lot.manage && lot.status === "PUBLICITY") {
-            // awardable is computed by the server from DB UTC time; never trust the browser clock for this gate.
+            // awardable 由服务端根据数据库 UTC 时间计算；绝不可信任浏览器时钟来决定此按钮是否可用。
             const publicityEnded = !!lot.awardable;
             actions.push(`<button class="btn btn-accent" type="button" data-action="award-lot" ${publicityEnded ? "" : "disabled"}>${publicityEnded ? "公示期满 · 确认定标" : "公示期未满"}</button>`);
             hint = publicityEnded
@@ -727,7 +727,7 @@
         </section>`;
     }
 
-    // ------------------------------------------------------------ actions
+    // ------------------------------------------------------------ 操作
     async function applyDetail(detail) {
         const reqSeq = ++state.detailRequestSeq;
         state.refreshing = false;
@@ -777,7 +777,7 @@
         }
     }
 
-    // ------------------------------------------------------------ sealed bid (WebCrypto)
+    // ------------------------------------------------------------ 密封投标（WebCrypto）
     async function buildSealedEnvelope(payload) {
         if (!window.crypto || !window.crypto.subtle) {
             throw new Error("当前浏览器不支持 WebCrypto；请使用 Chrome/Edge 并通过 localhost 或 HTTPS 访问");
@@ -831,7 +831,7 @@
         state.submitting = true;
         if (button) { button.disabled = true; button.textContent = "正在浏览器内加密…"; }
         try {
-            // Retrying the same unsubmitted payload after a network error reuses the same idempotency key and envelope.
+            // 网络出错后重试同一份尚未成功提交的报价载荷时，复用同一个幂等键和信封。
             if (!state.pendingSubmission || state.pendingSubmission.lotId !== lotId
                 || state.pendingSubmission.payloadJson !== payloadJson) {
                 state.pendingSubmission = {
@@ -853,12 +853,12 @@
             toast(`密封投标已提交：版本 v${receipt.versionNo}，回执哈希 ${shortHash(receipt.ciphertextSha256)}`, "success");
             const detail = await api(`/api/lots/${lotId}`);
             await applyDetail(detail);
-            // Keep the pending envelope/key until both the POST is confirmed and the fresh detail is rendered.
-            // If the follow-up GET fails on the network, the next click reuses the same key and envelope and cannot create v+1.
+            // 在 POST 确认成功且最新详情渲染完成之前，保留待提交的信封和密钥。
+            // 如果随后的 GET 发生网络故障，下次点击会复用同一个幂等键和信封，不会创建 v+1。
             state.pendingSubmission = null;
         } catch (e) {
             if (!e.network) {
-                // A definitive server rejection means this pending idempotency attempt is finished.
+                // 服务端明确拒绝意味着本次待处理的幂等尝试已经结束。
                 state.pendingSubmission = null;
             }
             toast(e.network ? `${e.message}。可直接重试，系统会复用同一幂等键。` : e.message, "error");
@@ -875,7 +875,7 @@
         }
     }
 
-    // ------------------------------------------------------------ draft modal
+    // ------------------------------------------------------------ 草稿弹窗
     function openDraftModal(lotId) {
         const editing = !!lotId;
         $("#draft-form").reset();
@@ -954,7 +954,7 @@
         }
     }
 
-    // ------------------------------------------------------------ polling & logout
+    // ------------------------------------------------------------ 轮询与退出登录
     function startPolling() {
         window.setInterval(() => {
             if (document.hidden || state.view !== "detail" || !state.detail || state.refreshing || state.submitting || state.modalOpen) return;
@@ -975,7 +975,7 @@
         }
     }
 
-    // ------------------------------------------------------------ bindings
+    // ------------------------------------------------------------ 事件绑定
     function bindEvents() {
         $("#login-form").addEventListener("submit", async (event) => {
             event.preventDefault();

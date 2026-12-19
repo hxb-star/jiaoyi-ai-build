@@ -17,8 +17,8 @@ import com.jiaoyi.lot.LotStatus;
 import com.jiaoyi.lot.TenderLot;
 
 /**
- * Starts the statutory-style candidate publicity window after automatic
- * evaluation. The end time is derived from server time + frozen project rule.
+ * 在自动评审后启动类似法定期限的中标候选人公示窗口。
+ * 截止时间由服务器时间加上冻结的项目规则计算得出。
  */
 @Service
 public class PublicityService {

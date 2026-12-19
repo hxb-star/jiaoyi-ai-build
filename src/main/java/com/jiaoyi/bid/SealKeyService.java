@@ -24,15 +24,13 @@ import org.springframework.stereotype.Service;
 import com.jiaoyi.common.Hashes;
 
 /**
- * Demo key custody: an RSA-2048 key pair whose private half lives outside the
- * database, in a PEM file configured by app.seal.private-key-path (or ephemeral
- * in tests). The public half is safe to publish; the private half is only used
- * by SealCodec during opening.
+ * 演示级密钥托管：RSA-2048 密钥对的私钥部分存放在数据库之外，
+ * 即 app.seal.private-key-path 配置的 PEM 文件中（测试中使用临时密钥）。
+ * 公钥部分可以安全公开；私钥部分只在开标期间由 SealCodec 使用。
  *
- * PRODUCTION LIMITATION: a malicious platform operator who can read both the
- * application host and bid rows can still decrypt early. Regulated deployments
- * must replace this with an independent custodian / HSM / threshold key release
- * whose policy enforces the opening time outside this application.
+ * 生产环境限制：能够同时读取应用主机和投标记录行的恶意平台运维人员，
+ * 仍然可以提前解密。受监管的部署必须改用独立的托管方、HSM 或阈值密钥释放机制，
+ * 并由本应用之外的策略强制执行开标时间。
  */
 @Service
 public class SealKeyService {

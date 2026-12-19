@@ -16,9 +16,9 @@ import com.jiaoyi.opening.OpeningService;
 import com.jiaoyi.opening.OpeningSummary;
 
 /**
- * Due-work dispatcher. It is deliberately just a trigger: the database rows and
- * the per-lot transactional services are the source of truth. Failures on one
- * lot are logged and leave its prior state intact for the next tick.
+ * 到期工作调度器。它刻意只充当触发器：数据库记录和各标段的事务服务
+ * 才是事实来源。单个标段处理失败时会记录日志并保留其原有状态，
+ * 留待下一个调度周期重试。
  */
 @Service
 public class LifecycleWorker {

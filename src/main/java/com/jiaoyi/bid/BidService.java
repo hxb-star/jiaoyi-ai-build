@@ -42,13 +42,13 @@ public class BidService {
     }
 
     /**
-     * Seal or replace a bid. Per-supplier submissions serialize on the bid row;
-     * the lot shared lock lets submissions proceed in parallel while excluding
-     * the opening transaction's exclusive lock at the deadline boundary.
+     * 密封提交或替换投标。同一供应商的多次提交在投标记录行上串行化；
+     * 标段共享锁允许各次提交并行执行，同时与截止边界处开标事务所取的
+     * 排他锁互斥。
      *
-     * Replaying the same Idempotency-Key with the identical envelope returns the
-     * original receipt without a new version or event, even if done after the
-     * deadline. Reusing the key for a different envelope/lot is a conflict.
+     * 使用同一个 Idempotency-Key 重放完全相同的信封时，会返回原始回执，
+     * 不会产生新版本或新事件，即使重放发生在截止时间之后也是如此。
+     * 将同一幂等键用于不同信封或不同标段则属于冲突。
      */
     @Transactional
     public BidReceipt submit(long lotId, CurrentUser actor, String rawIdempotencyKey, SealedEnvelope rawEnvelope) {
@@ -72,8 +72,18 @@ public class BidService {
                 .orElseThrow(() -> ApiException.notFound("LOT_NOT_FOUND", "标段不存在"));
         Instant now = timeSource.now().truncatedTo(ChronoUnit.MILLIS);
 
-        // Row is created (if needed) and locked before checking idempotency. The
-        // unique (supplier, key) constraint also covers concurrent first attempts.
+        // 在检查幂等性之前，先创建（如需要）并锁定投标记录行。
+        // （供应商，幂等键）唯一约束同样能处理并发的首次提交。
+        /**
+         * findForUpdate 的目的是拿到行数据。 后续逻辑需要 bid.id()、bid.status()、bid.currentVersion()，
+         * 还得确认行确实存在，因此必须再查一次。MySQL 的 INSERT ... ON DUPLICATE KEY UPDATE 没有 RETURNING，
+         * 只能靠一次 SELECT 取回实体。
+         *
+         * 第二次 FOR UPDATE 在同一事务里不会产生额外锁开销。 此时该行的排他锁已经被本事务持有，
+         * 再执行 SELECT ... FOR UPDATE 只是读自己已锁住的行，不会升级锁，也不会增加等待；
+         * 相比普通 SELECT，它只是把“这里依赖已持有排他锁”这个前提显式写出来，防止以后有人
+         * 改掉 ensureBidRow 的实现后悄无声息地丢掉串行化保证
+         */
         bids.ensureBidRow(lotId, actor.orgId(), now);
         Bid bid = bids.findForUpdate(lotId, actor.orgId())
                 .orElseThrow(() -> new IllegalStateException("投标记录未能创建"));
@@ -124,7 +134,7 @@ public class BidService {
             throw ApiException.conflict("BIDDING_CLOSED", "投标已截止或标段不在投标期，不能撤回");
         }
         if (bid.status() == BidStatus.WITHDRAWN) {
-            // Repeating a withdrawal is harmless only while the bidding window is still open.
+            // 只有在投标窗口仍开放时，重复撤回才是无害的。
             return;
         }
         if (bid.status() != BidStatus.SEALED) {

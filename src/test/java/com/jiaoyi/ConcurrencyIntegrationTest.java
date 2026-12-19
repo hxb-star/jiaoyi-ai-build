@@ -145,7 +145,7 @@ class ConcurrencyIntegrationTest extends IntegrationTestBase {
         assertThat(jdbc.queryForObject("SELECT status FROM tender_lot WHERE id = ?", String.class, lotId))
                 .isEqualTo("PUBLICITY");
         assertThat(auditCount("CANDIDATE_PUBLICITY_STARTED")).isEqualTo(1);
-        // Retried worker ticks must not produce any further transitions/events.
+        // 重复执行 worker 调度不得再产生任何状态迁移或事件。
         int eventsAfterRace = jdbc.queryForObject("SELECT COUNT(*) FROM audit_log", Integer.class);
         assertThat(worker.runDueWork()).isEqualTo(new LifecycleWorker.TickSummary(0, 0, 0, 0));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_log", Integer.class)).isEqualTo(eventsAfterRace);

@@ -1,6 +1,6 @@
 spring:
   datasource:
-    url: ${JIAOYI_TEST_DB_URL:jdbc:mysql://127.0.0.1:3307/jiaoyi_ai_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true}
+    url: ${JIAOYI_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/jiaoyi_ai_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true}
     username: ${JIAOYI_TEST_DB_USER:jiaoyi}
     password: ${JIAOYI_TEST_DB_PASSWORD:jiaoyi_local_demo}
     hikari:

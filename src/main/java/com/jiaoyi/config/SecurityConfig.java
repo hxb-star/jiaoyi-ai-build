@@ -23,6 +23,15 @@ import com.jiaoyi.auth.UserRepository;
 
 import jakarta.servlet.http.HttpServletResponse;
 
+/**
+ * 角色信息的传递过程
+ *
+ * BasicAuthenticationFilter 解析请求头，把用户名和密码交给 Spring Boot 自动配置的 AuthenticationManager（DaoAuthenticationProvider）；
+ * DaoAuthenticationProvider类的retrieveUser()方法 调用上面的 UserDetailsService 加载用户，并用 BCryptPasswordEncoder 校验密码；
+ * 验证通过后，它会生成 UsernamePasswordAuthenticationToken，其中的 authorities 就是 [ROLE_PURCHASER]，并把这个 token 放进 SecurityContextHolder（线程级上下文，请求结束后清空）；
+ * @EnableMethodSecurity（SecurityConfig.java:27）为 Controller 创建代理，在调用 create(...) 前读取 SecurityContextHolder 中的 Authentication，检查 authorities 是否包含 ROLE_PURCHASER；
+ * 认证失败返回 401（authenticationEntryPoint），角色不满足返回 403（accessDeniedHandler）
+ */
 @Configuration
 @EnableMethodSecurity
 public class SecurityConfig {

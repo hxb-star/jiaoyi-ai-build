@@ -45,10 +45,9 @@ import com.jiaoyi.web.ApiDtos.ProjectInfo;
 import com.jiaoyi.web.ApiDtos.WinnerView;
 
 /**
- * Reads and role-scoped projections. No sealed envelope, wrapped key or
- * pre-opening price is ever included in a response: only a supplier's own
- * receipt metadata is shown before opening, and public result rows appear
- * only after the corresponding lifecycle state has been committed.
+ * 读取数据并按角色生成视图投影。任何响应都不会包含密封信封、wrappedKey 或
+ * 开标前的价格：开标前只显示供应商自己的回执元数据，
+ * 公开结果行只有在对应生命周期状态提交后才会出现。
  */
 @Service
 public class LotQueryService {
@@ -130,13 +129,13 @@ public class LotQueryService {
         Instant serverNow = timeSource.now();
         boolean biddingOpen = lot.status() == LotStatus.PUBLISHED
                 && serverNow.isBefore(lot.bidDeadline());
-        // Server-authoritative gate for the UI button. A browser clock skew must
-        // never enable/disable award; the award endpoint re-checks under a row lock.
+        // UI 按钮以服务端判定为准。浏览器时钟偏差
+        // 绝不能决定定标按钮的启用或禁用；定标接口会在行锁下再次校验。
         boolean awardable = lot.status() == LotStatus.PUBLICITY
                 && lot.publicityEndAt() != null && !serverNow.isBefore(lot.publicityEndAt());
-        // Candidate information is only published once the publicity state has
-        // committed. EVALUATED is a short internal state; hide its candidate
-        // columns until CANDIDATE_PUBLICITY_STARTED actually happens.
+        // 候选人信息只有在公示状态提交后才会公开。
+        // EVALUATED 是一个短暂的内部状态；在 CANDIDATE_PUBLICITY_STARTED
+        // 实际发生之前，应隐藏候选人相关字段。
         boolean candidateVisible = lot.status().hasCandidateDisclosure();
         Long visibleCandidateBidId = candidateVisible ? lot.candidateBidId() : null;
         Long visibleCandidateSupplierOrgId = candidateVisible ? lot.candidateSupplierOrgId() : null;

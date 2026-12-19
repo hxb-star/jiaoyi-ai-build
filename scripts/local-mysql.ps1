@@ -5,10 +5,10 @@ param(
     [int]$Port = 3307
 )
 
-# Local-only developer helper for the isolated MySQL used by this project.
-# It never touches the machine-wide MySQL service on 3306. Data lives under
-# <project>/.local/mysql and is git-ignored. No Flyway: versioned SQL files
-# under src/main/resources/db/schema are executed in order, idempotently.
+# 仅供本地开发使用的辅助脚本，用于管理本项目隔离的 MySQL 实例。
+# 它绝不会操作本机 3306 端口上的全局 MySQL 服务。数据存放在
+# <project>/.local/mysql 下，并已被 Git 忽略。本项目不使用 Flyway：带版本号的 SQL 文件
+# 位于 src/main/resources/db/schema，会按顺序幂等执行。
 
 $root = Split-Path -Parent $PSScriptRoot
 $local = Join-Path $root ".local\mysql"
@@ -111,7 +111,7 @@ FLUSH PRIVILEGES;
     Write-Host "Reusing project-isolated MySQL already listening on 127.0.0.1:$Port."
 }
 
-# Apply plain, versioned SQL scripts. No migration framework is used.
+# 直接执行普通的版本化 SQL 脚本，不使用数据库迁移框架。
 $schemaDir = Join-Path $root "src\main\resources\db\schema"
 $scripts = Get-ChildItem -LiteralPath $schemaDir -Filter "V*.sql" | Sort-Object Name
 foreach ($db in @("jiaoyi_ai", "jiaoyi_ai_test")) {

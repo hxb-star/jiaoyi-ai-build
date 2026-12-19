@@ -63,7 +63,7 @@ code { font-family: var(--mono); font-size: .92em; background: #eef1ea; padding:
 .mono { font-family: var(--mono); }
 .break { word-break: break-all; }
 
-/* ---------- Login ---------- */
+/* ---------- 登录 ---------- */
 .login-screen {
     min-height: 100vh;
     display: grid;
@@ -191,7 +191,7 @@ code { font-family: var(--mono); font-size: .92em; background: #eef1ea; padding:
 .demo-account:hover { border-color: var(--brand); color: var(--brand-dark); background: var(--brand-soft); }
 .demo-hint { margin: 14px 0 0; font-size: 11.5px; line-height: 1.65; color: #88938c; }
 
-/* ---------- App chrome ---------- */
+/* ---------- 应用框架 ---------- */
 .topbar { position: sticky; top: 0; z-index: 40; border-bottom: 1px solid rgba(200, 210, 199, .65); background: rgba(255, 253, 248, .86); backdrop-filter: blur(14px); }
 .topbar-inner { max-width: 1240px; margin: 0 auto; padding: 11px 30px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .brand { display: flex; align-items: center; gap: 11px; padding: 0; border: 0; background: transparent; text-align: left; }
@@ -211,7 +211,7 @@ code { font-family: var(--mono); font-size: .92em; background: #eef1ea; padding:
 .rule-chip { display: flex; align-items: center; gap: 9px; padding: 6px 10px 6px 12px; border-radius: 9px; border: 1px solid var(--line); background: rgba(255, 253, 248, .6); font-size: 11px; color: var(--muted); }
 .rule-chip strong { font-family: var(--mono); color: var(--brand-dark); font-size: 10.5px; }
 
-/* ---------- Lot cards ---------- */
+/* ---------- 标段卡片 ---------- */
 .lots-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 17px; }
 .lot-card { display: flex; flex-direction: column; min-height: 270px; padding: 22px 22px 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); box-shadow: var(--shadow-soft); transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; position: relative; overflow: hidden; }
 .lot-card::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: linear-gradient(90deg, var(--brand), #5c9a8a); opacity: .72; }
@@ -247,7 +247,7 @@ code { font-family: var(--mono); font-size: .92em; background: #eef1ea; padding:
 .notice-info { color: var(--info); background: var(--info-soft); border: 1px solid #d4e3f1; }
 .notice-warn { color: var(--warn); background: var(--warn-soft); border: 1px solid #f0dfba; }
 
-/* ---------- Detail ---------- */
+/* ---------- 详情 ---------- */
 .detail-toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 17px; }
 .detail-toolbar-right { display: flex; align-items: center; gap: 12px; }
 .detail-hero { display: flex; justify-content: space-between; gap: 26px; align-items: flex-start; padding: 27px 29px; border-radius: var(--radius); color: #f8f5eb; background: linear-gradient(135deg, #0b463b 0%, #0b3c33 60%, #092c26 100%); box-shadow: var(--shadow); position: relative; overflow: hidden; }
@@ -351,7 +351,7 @@ code { font-family: var(--mono); font-size: .92em; background: #eef1ea; padding:
 .timeline-details { margin: 4px 0 0; color: var(--muted); font-size: 11.5px; line-height: 1.7; word-break: break-word; }
 .timeline-seq { display: inline-block; margin-right: 5px; padding: 0 5px; border-radius: 4px; background: #eef1ea; color: #6c7c73; font-family: var(--mono); font-size: 10px; font-weight: 600; }
 
-/* ---------- Modal & toasts ---------- */
+/* ---------- 弹窗与消息提示 ---------- */
 .modal-backdrop { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 22px; background: rgba(5, 28, 23, .55); backdrop-filter: blur(6px); overflow-y: auto; }
 .modal { width: 100%; max-width: 650px; border-radius: 21px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 35px 80px -25px rgba(0, 0, 0, .5); padding: 26px 28px 22px; margin: auto; }
 .modal-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-bottom: 20px; }

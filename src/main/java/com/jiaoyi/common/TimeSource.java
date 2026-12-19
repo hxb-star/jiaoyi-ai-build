@@ -3,8 +3,8 @@ package com.jiaoyi.common;
 import java.time.Instant;
 
 /**
- * Authoritative business clock. Production uses the database clock (UTC);
- * tests replace it with a mutable clock.
+ * 权威业务时钟。生产环境使用数据库时钟（UTC）；
+ * 测试中用可调时钟替换。
  */
 public interface TimeSource {
 

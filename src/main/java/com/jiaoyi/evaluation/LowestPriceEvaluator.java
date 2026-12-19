@@ -7,11 +7,11 @@ import java.util.List;
 import org.springframework.stereotype.Component;
 
 /**
- * LOWEST_PRICE_V1 — the entire rule is deliberately code, versioned by rule code:
- *  - a valid bid must have a readable, legal payload and 0 < price <= ceiling;
- *  - valid bids rank by price ascending, then earlier server submission time, then bid id;
- *  - no valid bid -> no winner (failed lot).
- * The evaluator is pure and deterministic; no clock, I/O, random or mutable shared state.
+ * LOWEST_PRICE_V1 —— 整套规则刻意以代码实现，并通过规则代码进行版本管理：
+ *   - 有效投标必须具备可读取且合法的载荷，并满足 0 < price <= ceiling（最高限价）；
+ *   - 有效投标依次按报价升序、服务器提交时间先后、投标 ID 升序排名；
+ *   - 没有有效投标 -> 无中标候选人（标段流标）。
+ * 评审器是纯函数且结果确定：不读取时钟、不做 I/O、不使用随机数或可变共享状态。
  */
 @Component
 public class LowestPriceEvaluator {

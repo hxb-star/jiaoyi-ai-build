@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Real end-to-end smoke against a running server. Uses Node's WebCrypto, the
-// same RSA-OAEP(SHA-256) + AES-256-GCM operations as the browser SPA, so it
-// also verifies Java <-> WebCrypto interoperability.
+// 针对正在运行的服务执行真实端到端冒烟测试。它使用 Node 的 WebCrypto，
+// 执行与浏览器 SPA 相同的 RSA-OAEP(SHA-256) + AES-256-GCM 运算，因此
+// 也验证了 Java <-> WebCrypto 之间的互操作性。
 //
-// Usage: node scripts/smoke-live.mjs [http://127.0.0.1:8080]
-// Requires demo accounts (default app.demo.enabled=true) and Node 18+.
+// 用法：node scripts/smoke-live.mjs [http://127.0.0.1:8080]
+// 需要演示账号（默认 app.demo.enabled=true）以及 Node 18 及以上版本。
 
 import { webcrypto as crypto, randomUUID } from "node:crypto";
 
@@ -66,7 +66,7 @@ async function submitSealed(lotId, user, priceCents, publicKeyInfo) {
   }, publicKeyInfo);
   const idempotencyKey = `smoke-${randomUUID()}`;
   const receipt = await request("POST", `/api/lots/${lotId}/bids`, user, envelope, { "Idempotency-Key": idempotencyKey });
-  // Replay must be idempotent even when sent twice.
+  // 即使同一请求发送两次，重放也必须保持幂等。
   const replay = await request("POST", `/api/lots/${lotId}/bids`, user, envelope, { "Idempotency-Key": idempotencyKey });
   if (replay.versionNo !== receipt.versionNo || replay.ciphertextSha256 !== receipt.ciphertextSha256) {
     throw new Error("idempotent replay mismatch for " + user);
@@ -110,7 +110,7 @@ async function main() {
   const receiptA = await submitSealed(lotId, "supplier_a", 900_000, publicKeyInfo);
   const receiptB = await submitSealed(lotId, "supplier_b", 800_000, publicKeyInfo);
   const receiptC = await submitSealed(lotId, "supplier_c", 1_200_000, publicKeyInfo);
-  // Overwrite supplier A's earlier 9000.00 with a new sealed version 8500.00: only latest version counts.
+  // 用新的密封版本 8500.00 覆盖供应商 A 先前的 9000.00：只有最新版本才有效。
   const receiptA2 = await submitSealed(lotId, "supplier_a", 850_000, publicKeyInfo);
   if (receiptA2.versionNo !== 2 || receiptB.versionNo !== 1 || receiptC.versionNo !== 1 || receiptA.versionNo !== 1) {
     throw new Error("unexpected sealed version numbers");
@@ -122,7 +122,7 @@ async function main() {
   }
   console.log(`✓ 4 sealed submissions accepted (A v1/v2, B, C), before-open response hides prices; hash ${receiptB.ciphertextSha256.slice(0, 12)}…`);
 
-  // Let the application's own @Scheduled worker — not this script — open, evaluate and start publicity.
+  // 让应用自身的 @Scheduled 定时任务（而不是本脚本）执行开标、评审并启动公示。
   const afterOpen = await waitForStatus(lotId, ["EVALUATED", "PUBLICITY", "AWARDED", "ARCHIVED", "FAILED"], 20_000);
   if (afterOpen.lot.status === "FAILED") throw new Error("lot failed unexpectedly: " + afterOpen.lot.failureReason);
   const ranked = afterOpen.evaluationResults.map((r) => ({
@@ -135,7 +135,7 @@ async function main() {
   const publicity = await waitForStatus(lotId, ["PUBLICITY", "AWARDED", "ARCHIVED"], 8_000);
   console.log(`✓ candidate publicity started, ends ${publicity.lot.publicityEndAt}`);
 
-  // Try too early only if there is still time; then wait until the server-defined end.
+  // 仅在尚有余量时尝试提前定标；然后等到服务端确定的公示截止时间。
   if (Date.now() < new Date(publicity.lot.publicityEndAt).getTime()) {
     const early = await fetch(`${BASE}/api/lots/${lotId}/award`, {
       method: "POST", headers: { Authorization: auth("buyer") }

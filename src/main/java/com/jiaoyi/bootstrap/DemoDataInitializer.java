@@ -1,26 +1,24 @@
 package com.jiaoyi.bootstrap;
 
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
-import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
+import com.jiaoyi.auth.Role;
+import com.jiaoyi.auth.UserRepository;
 import com.jiaoyi.common.TimeSource;
+import com.jiaoyi.organization.Organization;
+import com.jiaoyi.organization.OrganizationRepository;
 
 /**
- * Local demonstration accounts, created only when app.demo.enabled=true and
- * only if they do not already exist. Passwords are documented in README and
- * are for local demo only; production must disable this initializer.
+ * 本地演示账号：仅当 app.demo.enabled=true 且账号尚不存在时创建。
+ * 密码记录在 README 中，仅供本地演示使用；生产环境必须禁用此初始化器。
  */
 @Component
 @ConditionalOnProperty(prefix = "app.demo", name = "enabled", havingValue = "true")
@@ -28,12 +26,15 @@ public class DemoDataInitializer implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DemoDataInitializer.class);
 
-    private final JdbcTemplate jdbc;
+    private final OrganizationRepository organizations;
+    private final UserRepository users;
     private final PasswordEncoder passwordEncoder;
     private final TimeSource timeSource;
 
-    public DemoDataInitializer(JdbcTemplate jdbc, PasswordEncoder passwordEncoder, TimeSource timeSource) {
-        this.jdbc = jdbc;
+    public DemoDataInitializer(OrganizationRepository organizations, UserRepository users,
+                               PasswordEncoder passwordEncoder, TimeSource timeSource) {
+        this.organizations = organizations;
+        this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.timeSource = timeSource;
     }
@@ -57,40 +58,18 @@ public class DemoDataInitializer implements ApplicationRunner {
     }
 
     private long ensureOrg(String name, String type, String creditCode, Instant now) {
-        var existing = jdbc.queryForList("SELECT id FROM organization WHERE credit_code = ?", Long.class, creditCode);
-        if (!existing.isEmpty()) {
-            return existing.get(0);
-        }
-        KeyHolder key = new GeneratedKeyHolder();
-        jdbc.update(con -> {
-            var ps = con.prepareStatement(
-                    "INSERT INTO organization (region_code, name, org_type, credit_code, enabled, created_at) "
-                            + "VALUES ('DEMO-REGION', ?, ?, ?, 1, ?)",
-                    new String[] {"id"});
-            ps.setString(1, name);
-            ps.setString(2, type);
-            ps.setString(3, creditCode);
-            ps.setObject(4, LocalDateTime.ofInstant(now, ZoneOffset.UTC));
-            return ps;
-        }, key);
-        Number id = key.getKey();
-        if (id == null) {
-            throw new IllegalStateException("演示组织创建失败");
-        }
-        return id.longValue();
+        return organizations.findByCreditCode(creditCode)
+                .map(Organization::id)
+                .orElseGet(() -> organizations.insert("DEMO-REGION", name, type, creditCode, true, now));
     }
 
     private int ensureUser(String username, String rawPassword, String displayName, String role,
                            long orgId, Instant now) {
-        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM sys_user WHERE username = ?", Integer.class, username);
-        if (count != null && count > 0) {
+        if (users.findByUsername(username).isPresent()) {
             return 0;
         }
-        jdbc.update(
-                "INSERT INTO sys_user (username, password_hash, display_name, role, org_id, enabled, created_at) "
-                        + "VALUES (?, ?, ?, ?, ?, 1, ?)",
-                username, passwordEncoder.encode(rawPassword), displayName, role, orgId,
-                LocalDateTime.ofInstant(now, ZoneOffset.UTC));
+        users.insert(username, passwordEncoder.encode(rawPassword), displayName, Role.valueOf(role), orgId,
+                true, now);
         return 1;
     }
 }

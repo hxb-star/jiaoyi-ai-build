@@ -23,9 +23,8 @@ public class BidPayloadCodec {
     }
 
     /**
-     * Strict, side-effect-free validation of a decrypted bid promise. Only JSON
-     * object with the three known fields is accepted; output JSON is rebuilt from
-     * the validated value, not echoed from untrusted input.
+     * 对解密后的投标报价内容执行严格、无副作用的校验。只接受仅使用这三个已知字段的
+     * JSON 对象；输出 JSON 由校验后的值重新构建，绝不会直接回显不可信输入。
      */
     public ParsedBidPayload parseAndCanonicalize(byte[] plaintext) {
         if (plaintext == null || plaintext.length == 0) {

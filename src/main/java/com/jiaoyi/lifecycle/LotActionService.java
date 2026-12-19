@@ -21,9 +21,8 @@ import com.jiaoyi.project.ProjectRepository;
 import com.jiaoyi.project.TenderProject;
 
 /**
- * Human decisions after automatic evaluation/publicity. Award is only allowed
- * for the owning purchaser organisation after the publicity window has ended;
- * the candidate computed by the frozen rule is awarded, never an ad-hoc price.
+ * 自动评审和公示之后的人工决策。只有所属采购人组织在公示期届满后才能定标；
+ * 并且只能授予按冻结规则计算出的中标候选人，绝不能临时指定价格。
  */
 @Service
 public class LotActionService {

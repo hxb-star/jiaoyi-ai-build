@@ -26,9 +26,8 @@ import com.jiaoyi.project.ProjectRepository;
 import com.jiaoyi.project.TenderProject;
 
 /**
- * Closes the archive with a deterministic-content snapshot (project, lot,
- * opening records, evaluation results and the audit chain point it was
- * taken at) and stores the SHA-256 of the exact JSON persisted.
+ * 以内容确定的快照完成归档（快照包含项目、标段、开标记录、评审结果，
+ * 以及生成快照时的审计链位置），并保存实际持久化 JSON 的 SHA-256 摘要。
  */
 @Service
 public class ArchiveService {
@@ -71,9 +70,9 @@ public class ArchiveService {
         }
 
         Instant now = timeSource.now().truncatedTo(ChronoUnit.MILLIS);
-        // Lock the chain head BEFORE snapshotting and hold it until this transaction
-        // commits. The snapshot's audit head is therefore the immediate predecessor
-        // of LOT_ARCHIVED, with no other lot's events interleaving between them.
+        // 必须在生成快照之前锁定链头，并一直持有到本事务提交。
+        // 因此，快照中的审计链头正是 LOT_ARCHIVED 事件的直接前驱，
+        // 中间不会穿插其他标段的事件。
         String auditHeadBeforeArchive = audit.lockHeadForCurrentTransaction();
         Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("schemaVersion", "1");

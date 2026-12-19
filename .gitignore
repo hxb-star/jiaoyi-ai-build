@@ -6,12 +6,12 @@ target/
 .project
 .settings/
 
-# Local-only runtime material generated for verification
+# 仅在本地生成、用于验证的运行时材料
 .local/
 logs/
 *.log
 
-# Never commit production keys or environment files
+# 切勿提交生产密钥或环境文件
 *.pem
 *.key
 *.p12

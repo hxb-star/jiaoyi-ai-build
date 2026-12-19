@@ -1,50 +1,59 @@
 package com.jiaoyi.auth;
 
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.util.List;
+import java.time.Instant;
 import java.util.Optional;
 
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.jiaoyi.persistence.entity.UserEntity;
+import com.jiaoyi.persistence.mapper.UserMapper;
 
 @Repository
 public class UserRepository {
 
-    private static final RowMapper<UserAccount> MAPPER = new RowMapper<>() {
-        @Override
-        public UserAccount mapRow(ResultSet rs, int rowNum) throws SQLException {
-            return new UserAccount(
-                    rs.getLong("id"),
-                    rs.getString("username"),
-                    rs.getString("password_hash"),
-                    rs.getString("display_name"),
-                    Role.valueOf(rs.getString("role")),
-                    rs.getLong("org_id"),
-                    rs.getInt("enabled") == 1);
-        }
-    };
+    private final UserMapper users;
 
-    private final JdbcTemplate jdbc;
-
-    public UserRepository(JdbcTemplate jdbc) {
-        this.jdbc = jdbc;
+    public UserRepository(UserMapper users) {
+        this.users = users;
     }
 
     public Optional<UserAccount> findByUsername(String username) {
-        List<UserAccount> rows = jdbc.query(
-                "SELECT id, username, password_hash, display_name, role, org_id, enabled "
-                        + "FROM sys_user WHERE username = ?",
-                MAPPER, username);
-        return rows.stream().findFirst();
+        UserEntity entity = users.selectOne(
+                new LambdaQueryWrapper<UserEntity>().eq(UserEntity::getUsername, username));
+        return Optional.ofNullable(entity).map(UserRepository::toDomain);
     }
 
     public Optional<UserAccount> findById(long id) {
-        List<UserAccount> rows = jdbc.query(
-                "SELECT id, username, password_hash, display_name, role, org_id, enabled "
-                        + "FROM sys_user WHERE id = ?",
-                MAPPER, id);
-        return rows.stream().findFirst();
+        return Optional.ofNullable(users.selectById(id)).map(UserRepository::toDomain);
+    }
+
+    /** 新增账号并返回数据库生成的主键。 */
+    public long insert(String username, String passwordHash, String displayName, Role role, long orgId,
+                       boolean enabled, Instant createdAt) {
+        UserEntity entity = new UserEntity();
+        entity.setUsername(username);
+        entity.setPasswordHash(passwordHash);
+        entity.setDisplayName(displayName);
+        entity.setRole(role.name());
+        entity.setOrgId(orgId);
+        entity.setEnabled(enabled);
+        entity.setCreatedAt(createdAt);
+        users.insert(entity);
+        if (entity.getId() == null) {
+            throw new IllegalStateException("创建账号后未取得主键");
+        }
+        return entity.getId();
+    }
+
+    private static UserAccount toDomain(UserEntity entity) {
+        return new UserAccount(
+                entity.getId(),
+                entity.getUsername(),
+                entity.getPasswordHash(),
+                entity.getDisplayName(),
+                Role.valueOf(entity.getRole()),
+                entity.getOrgId(),
+                Boolean.TRUE.equals(entity.getEnabled()));
     }
 }

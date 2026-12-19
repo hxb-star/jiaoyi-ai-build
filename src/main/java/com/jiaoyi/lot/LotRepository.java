@@ -1,104 +1,53 @@
 package com.jiaoyi.lot;
 
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
-import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.jiaoyi.persistence.entity.TenderLotEntity;
+import com.jiaoyi.persistence.mapper.TenderLotMapper;
 
 @Repository
 public class LotRepository {
 
-    private static final String COLUMNS =
-            "id, project_id, lot_no, name, max_price_cents, bid_deadline, publicity_seconds, "
-                    + "evaluation_rule, status, published_at, opened_at, evaluated_at, publicity_end_at, "
-                    + "awarded_at, archived_at, candidate_bid_id, candidate_supplier_org_id, candidate_price_cents, "
-                    + "awarded_bid_id, awarded_supplier_org_id, award_price_cents, failure_reason, version, "
-                    + "created_at, updated_at";
+    private final TenderLotMapper lots;
 
-    private static final RowMapper<TenderLot> MAPPER = new RowMapper<>() {
-        @Override
-        public TenderLot mapRow(ResultSet rs, int rowNum) throws SQLException {
-            return new TenderLot(
-                    rs.getLong("id"),
-                    rs.getLong("project_id"),
-                    rs.getString("lot_no"),
-                    rs.getString("name"),
-                    rs.getLong("max_price_cents"),
-                    instant(rs, "bid_deadline"),
-                    rs.getLong("publicity_seconds"),
-                    rs.getString("evaluation_rule"),
-                    LotStatus.valueOf(rs.getString("status")),
-                    instant(rs, "published_at"),
-                    instant(rs, "opened_at"),
-                    instant(rs, "evaluated_at"),
-                    instant(rs, "publicity_end_at"),
-                    instant(rs, "awarded_at"),
-                    instant(rs, "archived_at"),
-                    nullableLong(rs, "candidate_bid_id"),
-                    nullableLong(rs, "candidate_supplier_org_id"),
-                    nullableLong(rs, "candidate_price_cents"),
-                    nullableLong(rs, "awarded_bid_id"),
-                    nullableLong(rs, "awarded_supplier_org_id"),
-                    nullableLong(rs, "award_price_cents"),
-                    rs.getString("failure_reason"),
-                    rs.getLong("version"),
-                    instant(rs, "created_at"),
-                    instant(rs, "updated_at"));
-        }
-    };
-
-    private final JdbcTemplate jdbc;
-
-    public LotRepository(JdbcTemplate jdbc) {
-        this.jdbc = jdbc;
+    public LotRepository(TenderLotMapper lots) {
+        this.lots = lots;
     }
 
     public long insert(long projectId, String lotNo, String name, long maxPriceCents,
                        Instant bidDeadline, long publicitySeconds, String evaluationRule, Instant now) {
-        LocalDateTime ts = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
-        LocalDateTime deadline = LocalDateTime.ofInstant(bidDeadline, ZoneOffset.UTC);
-        KeyHolder key = new GeneratedKeyHolder();
-        jdbc.update(con -> {
-            var ps = con.prepareStatement(
-                    "INSERT INTO tender_lot "
-                            + "(project_id, lot_no, name, max_price_cents, bid_deadline, publicity_seconds, "
-                            + "evaluation_rule, status, version, created_at, updated_at) "
-                            + "VALUES (?, ?, ?, ?, ?, ?, ?, 'DRAFT', 0, ?, ?)",
-                    new String[] {"id"});
-            ps.setLong(1, projectId);
-            ps.setString(2, lotNo);
-            ps.setString(3, name);
-            ps.setLong(4, maxPriceCents);
-            ps.setObject(5, deadline);
-            ps.setLong(6, publicitySeconds);
-            ps.setString(7, evaluationRule);
-            ps.setObject(8, ts);
-            ps.setObject(9, ts);
-            return ps;
-        }, key);
-        Number id = key.getKey();
-        if (id == null) {
+        TenderLotEntity entity = new TenderLotEntity();
+        entity.setProjectId(projectId);
+        entity.setLotNo(lotNo);
+        entity.setName(name);
+        entity.setMaxPriceCents(maxPriceCents);
+        entity.setBidDeadline(bidDeadline);
+        entity.setPublicitySeconds(publicitySeconds);
+        entity.setEvaluationRule(evaluationRule);
+        entity.setStatus(LotStatus.DRAFT.name());
+        entity.setVersion(0L);
+        entity.setCreatedAt(now);
+        entity.setUpdatedAt(now);
+        lots.insert(entity);
+        if (entity.getId() == null) {
             throw new IllegalStateException("创建标段后未取得主键");
         }
-        return id.longValue();
+        return entity.getId();
     }
 
     public Optional<TenderLot> findById(long id) {
-        return one("SELECT " + COLUMNS + " FROM tender_lot WHERE id = ?", id);
+        return Optional.ofNullable(lots.selectById(id)).map(LotRepository::toDomain);
     }
 
     /** 开标、评审、评审规则决策等互斥动作使用排他锁。 */
     public Optional<TenderLot> findByIdForUpdate(long id) {
-        return one("SELECT " + COLUMNS + " FROM tender_lot WHERE id = ? FOR UPDATE", id);
+        return Optional.ofNullable(lots.selectByIdForUpdate(id)).map(LotRepository::toDomain);
     }
 
     /**
@@ -106,106 +55,140 @@ public class LotRepository {
      * 投标事务提交；开标提交后新来的投标会看到已关闭状态。MySQL 5.7 与 8.0 均支持该语法。
      */
     public Optional<TenderLot> findByIdForShare(long id) {
-        return one("SELECT " + COLUMNS + " FROM tender_lot WHERE id = ? LOCK IN SHARE MODE", id);
+        return Optional.ofNullable(lots.selectByIdForShare(id)).map(LotRepository::toDomain);
     }
 
     public List<TenderLot> findAll() {
-        return jdbc.query("SELECT " + COLUMNS + " FROM tender_lot ORDER BY id DESC", MAPPER);
+        return lots.selectList(new LambdaQueryWrapper<TenderLotEntity>()
+                        .orderByDesc(TenderLotEntity::getId))
+                .stream().map(LotRepository::toDomain).toList();
     }
 
     public List<Long> findIdsByStatus(LotStatus status) {
-        return jdbc.queryForList("SELECT id FROM tender_lot WHERE status = ? ORDER BY id", Long.class, status.name());
+        return lots.selectList(new LambdaQueryWrapper<TenderLotEntity>()
+                        .select(TenderLotEntity::getId)
+                        .eq(TenderLotEntity::getStatus, status.name())
+                        .orderByAsc(TenderLotEntity::getId))
+                .stream().map(TenderLotEntity::getId).toList();
     }
 
     public List<Long> findIdsByStatusAndDeadlineAtOrBefore(LotStatus status, Instant deadline) {
-        return jdbc.queryForList(
-                "SELECT id FROM tender_lot WHERE status = ? AND bid_deadline <= ? ORDER BY id",
-                Long.class, status.name(), LocalDateTime.ofInstant(deadline, ZoneOffset.UTC));
+        return lots.selectList(new LambdaQueryWrapper<TenderLotEntity>()
+                        .select(TenderLotEntity::getId)
+                        .eq(TenderLotEntity::getStatus, status.name())
+                        .le(TenderLotEntity::getBidDeadline, deadline)
+                        .orderByAsc(TenderLotEntity::getId))
+                .stream().map(TenderLotEntity::getId).toList();
     }
 
     public int updateDraft(long id, String name, long maxPriceCents, Instant deadline,
                            long publicitySeconds, String evaluationRule, Instant now) {
-        return jdbc.update(
-                "UPDATE tender_lot SET name = ?, max_price_cents = ?, bid_deadline = ?, publicity_seconds = ?, "
-                        + "evaluation_rule = ?, updated_at = ?, version = version + 1 "
-                        + "WHERE id = ? AND status = 'DRAFT'",
-                name, maxPriceCents, LocalDateTime.ofInstant(deadline, ZoneOffset.UTC), publicitySeconds,
-                evaluationRule, LocalDateTime.ofInstant(now, ZoneOffset.UTC), id);
+        return lots.update(null, statusUpdate(id, LotStatus.DRAFT)
+                .set(TenderLotEntity::getName, name)
+                .set(TenderLotEntity::getMaxPriceCents, maxPriceCents)
+                .set(TenderLotEntity::getBidDeadline, deadline)
+                .set(TenderLotEntity::getPublicitySeconds, publicitySeconds)
+                .set(TenderLotEntity::getEvaluationRule, evaluationRule)
+                .set(TenderLotEntity::getUpdatedAt, now));
     }
 
     public int markPublished(long id, Instant now) {
-        LocalDateTime ts = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
-        return jdbc.update(
-                "UPDATE tender_lot SET status = 'PUBLISHED', published_at = ?, updated_at = ?, "
-                        + "version = version + 1 WHERE id = ? AND status = 'DRAFT'",
-                ts, ts, id);
+        return lots.update(null, statusUpdate(id, LotStatus.DRAFT)
+                .set(TenderLotEntity::getStatus, LotStatus.PUBLISHED.name())
+                .set(TenderLotEntity::getPublishedAt, now)
+                .set(TenderLotEntity::getUpdatedAt, now));
     }
 
     public int markOpened(long id, Instant now) {
-        LocalDateTime ts = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
-        return jdbc.update(
-                "UPDATE tender_lot SET status = 'OPENED', opened_at = ?, updated_at = ?, "
-                        + "version = version + 1 WHERE id = ? AND status = 'PUBLISHED'",
-                ts, ts, id);
+        return lots.update(null, statusUpdate(id, LotStatus.PUBLISHED)
+                .set(TenderLotEntity::getStatus, LotStatus.OPENED.name())
+                .set(TenderLotEntity::getOpenedAt, now)
+                .set(TenderLotEntity::getUpdatedAt, now));
     }
 
     public int markEvaluated(long id, Instant now, long candidateBidId, long candidateSupplierOrgId,
                              long candidatePriceCents) {
-        LocalDateTime ts = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
-        return jdbc.update(
-                "UPDATE tender_lot SET status = 'EVALUATED', evaluated_at = ?, candidate_bid_id = ?, "
-                        + "candidate_supplier_org_id = ?, candidate_price_cents = ?, failure_reason = NULL, "
-                        + "updated_at = ?, version = version + 1 WHERE id = ? AND status = 'OPENED'",
-                ts, candidateBidId, candidateSupplierOrgId, candidatePriceCents, ts, id);
+        return lots.update(null, statusUpdate(id, LotStatus.OPENED)
+                .set(TenderLotEntity::getStatus, LotStatus.EVALUATED.name())
+                .set(TenderLotEntity::getEvaluatedAt, now)
+                .set(TenderLotEntity::getCandidateBidId, candidateBidId)
+                .set(TenderLotEntity::getCandidateSupplierOrgId, candidateSupplierOrgId)
+                .set(TenderLotEntity::getCandidatePriceCents, candidatePriceCents)
+                .set(TenderLotEntity::getFailureReason, null)
+                .set(TenderLotEntity::getUpdatedAt, now));
     }
 
     public int markFailed(long id, Instant now, String reason) {
-        LocalDateTime ts = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
-        return jdbc.update(
-                "UPDATE tender_lot SET status = 'FAILED', evaluated_at = ?, failure_reason = ?, "
-                        + "candidate_bid_id = NULL, candidate_supplier_org_id = NULL, candidate_price_cents = NULL, "
-                        + "updated_at = ?, version = version + 1 WHERE id = ? AND status = 'OPENED'",
-                ts, reason, ts, id);
+        return lots.update(null, statusUpdate(id, LotStatus.OPENED)
+                .set(TenderLotEntity::getStatus, LotStatus.FAILED.name())
+                .set(TenderLotEntity::getEvaluatedAt, now)
+                .set(TenderLotEntity::getFailureReason, reason)
+                .set(TenderLotEntity::getCandidateBidId, null)
+                .set(TenderLotEntity::getCandidateSupplierOrgId, null)
+                .set(TenderLotEntity::getCandidatePriceCents, null)
+                .set(TenderLotEntity::getUpdatedAt, now));
     }
 
     public int startPublicity(long id, Instant now, Instant publicityEndAt) {
-        LocalDateTime ts = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
-        return jdbc.update(
-                "UPDATE tender_lot SET status = 'PUBLICITY', publicity_end_at = ?, updated_at = ?, "
-                        + "version = version + 1 WHERE id = ? AND status = 'EVALUATED' AND candidate_bid_id IS NOT NULL",
-                LocalDateTime.ofInstant(publicityEndAt, ZoneOffset.UTC), ts, id);
+        return lots.update(null, statusUpdate(id, LotStatus.EVALUATED)
+                .isNotNull(TenderLotEntity::getCandidateBidId)
+                .set(TenderLotEntity::getStatus, LotStatus.PUBLICITY.name())
+                .set(TenderLotEntity::getPublicityEndAt, publicityEndAt)
+                .set(TenderLotEntity::getUpdatedAt, now));
     }
 
     public int markAwarded(long id, Instant now) {
-        LocalDateTime ts = LocalDateTime.ofInstant(now, ZoneOffset.UTC);
-        return jdbc.update(
-                "UPDATE tender_lot SET status = 'AWARDED', awarded_at = ?, awarded_bid_id = candidate_bid_id, "
-                        + "awarded_supplier_org_id = candidate_supplier_org_id, award_price_cents = candidate_price_cents, "
-                        + "updated_at = ?, version = version + 1 "
-                        + "WHERE id = ? AND status = 'PUBLICITY' AND candidate_bid_id IS NOT NULL",
-                ts, ts, id);
+        return lots.update(null, statusUpdate(id, LotStatus.PUBLICITY)
+                .isNotNull(TenderLotEntity::getCandidateBidId)
+                .set(TenderLotEntity::getStatus, LotStatus.AWARDED.name())
+                .set(TenderLotEntity::getAwardedAt, now)
+                .set(TenderLotEntity::getUpdatedAt, now)
+                .setSql("awarded_bid_id = candidate_bid_id, "
+                        + "awarded_supplier_org_id = candidate_supplier_org_id, "
+                        + "award_price_cents = candidate_price_cents"));
     }
 
     public int markArchived(long id, LotStatus expectedStatus, Instant now) {
-        return jdbc.update(
-                "UPDATE tender_lot SET status = 'ARCHIVED', archived_at = ?, updated_at = ?, "
-                        + "version = version + 1 WHERE id = ? AND status = ?",
-                LocalDateTime.ofInstant(now, ZoneOffset.UTC), LocalDateTime.ofInstant(now, ZoneOffset.UTC),
-                id, expectedStatus.name());
+        return lots.update(null, statusUpdate(id, expectedStatus)
+                .set(TenderLotEntity::getStatus, LotStatus.ARCHIVED.name())
+                .set(TenderLotEntity::getArchivedAt, now)
+                .set(TenderLotEntity::getUpdatedAt, now));
     }
 
-    private Optional<TenderLot> one(String sql, Object... args) {
-        List<TenderLot> rows = jdbc.query(sql, MAPPER, args);
-        return rows.stream().findFirst();
+    /** 状态迁移统一带“当前状态必须匹配”的条件，并同步递增版本号。 */
+    private static LambdaUpdateWrapper<TenderLotEntity> statusUpdate(long id, LotStatus expectedStatus) {
+        return new LambdaUpdateWrapper<TenderLotEntity>()
+                .eq(TenderLotEntity::getId, id)
+                .eq(TenderLotEntity::getStatus, expectedStatus.name())
+                .setSql("version = version + 1");
     }
 
-    private static Instant instant(ResultSet rs, String column) throws SQLException {
-        LocalDateTime value = rs.getObject(column, LocalDateTime.class);
-        return value == null ? null : value.toInstant(ZoneOffset.UTC);
-    }
-
-    private static Long nullableLong(ResultSet rs, String column) throws SQLException {
-        long value = rs.getLong(column);
-        return rs.wasNull() ? null : value;
+    private static TenderLot toDomain(TenderLotEntity entity) {
+        return new TenderLot(
+                entity.getId(),
+                entity.getProjectId(),
+                entity.getLotNo(),
+                entity.getName(),
+                entity.getMaxPriceCents(),
+                entity.getBidDeadline(),
+                entity.getPublicitySeconds(),
+                entity.getEvaluationRule(),
+                LotStatus.valueOf(entity.getStatus()),
+                entity.getPublishedAt(),
+                entity.getOpenedAt(),
+                entity.getEvaluatedAt(),
+                entity.getPublicityEndAt(),
+                entity.getAwardedAt(),
+                entity.getArchivedAt(),
+                entity.getCandidateBidId(),
+                entity.getCandidateSupplierOrgId(),
+                entity.getCandidatePriceCents(),
+                entity.getAwardedBidId(),
+                entity.getAwardedSupplierOrgId(),
+                entity.getAwardPriceCents(),
+                entity.getFailureReason(),
+                entity.getVersion(),
+                entity.getCreatedAt(),
+                entity.getUpdatedAt());
     }
 }

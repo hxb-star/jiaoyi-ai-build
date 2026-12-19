@@ -111,6 +111,18 @@ public class LotController {
         return queries.auditForLot(lotId, currentUser.require());
     }
 
+    /**
+     * Idempotency-Key 是客户端生成的幂等键，用来保证投标提交 POST /api/lots/{lotId}/bids 在网络重试、用户重复点击或浏览器重复提交时，不会重复生成新版本。
+     *
+     * 解决什么问题
+     *
+     * 投标接口每次成功调用都会使版本号加 1（v1 → v2 → …），并写入一条审计事件。如果请求已经到达服务端并写入了数据库，但响应在网络上丢失，客户端重试时如果没有幂等键，
+     * 就会产生一个多余的新版本，供应商也可能误以为自己重复投标了。因此这里要求客户端为一次“逻辑提交”生成一个 UUID 作为幂等键，并在重试时复用同一个键
+     * @param lotId
+     * @param idempotencyKey
+     * @param body
+     * @return
+     */
     @PostMapping("/{lotId}/bids")
     @PreAuthorize("hasRole('SUPPLIER')")
     public BidReceiptResponse submitBid(@PathVariable long lotId,

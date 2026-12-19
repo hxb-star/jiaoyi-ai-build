@@ -16,16 +16,15 @@ import com.jiaoyi.common.Hashes;
 import com.jiaoyi.common.TimeSource;
 
 /**
- * Append-only, hash-chained audit trail.
+ * 只追加、以哈希链串联的审计记录。
  *
- * Each entry commits or rolls back with the business transaction that produced it.
- * All appends serialize on the single chain-head row in MySQL, so sequence order
- * and the previous hash always agree even when multiple aggregates change at once.
+ * 每条记录都与产生它的业务事务一同提交或回滚。
+ * 所有追加操作都在 MySQL 的唯一链头行上串行化，因此即使多个聚合同时发生变化，
+ * 序号顺序与前一条哈希也始终一致。
  *
- * Production should grant the application's runtime DB account only SELECT/INSERT
- * on audit tables (separate from the DBA account). This local demo account has
- * broader privileges for schema setup/test cleanup; an UPDATE/DELETE by such an
- * account is still detectable by verify(), though not prevented by the database role.
+ * 生产环境应只给应用运行时数据库账号授予审计表的 SELECT/INSERT 权限
+ * （与 DBA 账号分离）。当前本地演示账号为了建表和测试清理拥有更宽的权限；
+ * 这类账号执行的 UPDATE/DELETE 仍可由 verify() 检出，但数据库角色无法阻止。
  */
 @Service
 public class AuditService {
@@ -44,8 +43,8 @@ public class AuditService {
     }
 
     /**
-     * Must run inside the caller's transaction. If the business change rolls back,
-     * the audit insert and chain-head update roll back with it.
+     * 必须在调用方的事务内执行。如果业务变更回滚，
+     * 审计插入和链头更新也会随之回滚。
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void append(long lotId, Actor actor, String action, Map<String, Object> details) {
@@ -77,10 +76,10 @@ public class AuditService {
     }
 
     /**
-     * Pin the global chain head for a transaction that will append a related
-     * event later (for example archive snapshot + LOT_ARCHIVED). The row lock is
-     * held until commit, so no other lot's audit event can interleave and make
-     * the pinned hash differ from the new event's immediate predecessor.
+     * 为稍后才追加相关事件的事务预先固定全局链头
+     * （例如归档快照 + LOT_ARCHIVED）。行锁会一直持有到事务提交，
+     * 因此其他标段的审计事件无法穿插进来，使预先固定的哈希
+     * 与新事件的直接前驱不一致。
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public String lockHeadForCurrentTransaction() {
@@ -88,10 +87,9 @@ public class AuditService {
     }
 
     /**
-     * REPEATABLE_READ gives the two reads (all entries, then chain head) one
-     * consistent InnoDB snapshot. Under READ_COMMITTED a concurrent append
-     * between those reads could falsely look like a missing tail. Verification
-     * remains non-blocking for writers because it uses a consistent read.
+     * REPEATABLE_READ 让两次读取（先读全部记录，再读链头）共享同一个
+     * 一致的 InnoDB 快照。在 READ_COMMITTED 下，若两次读取之间发生并发追加，
+     * 可能被误判为尾部缺失。校验使用一致性读，因此不会阻塞写入方。
      */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AuditVerification verify() {

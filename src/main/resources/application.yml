@@ -2,7 +2,7 @@ spring:
   application:
     name: jiaoyi-ai-build
   datasource:
-    url: ${JIAOYI_DB_URL:jdbc:mysql://127.0.0.1:3307/jiaoyi_ai?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true}
+    url: ${JIAOYI_DB_URL:jdbc:mysql://127.0.0.1:3306/jiaoyi_ai?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true}
     username: ${JIAOYI_DB_USER:jiaoyi}
     password: ${JIAOYI_DB_PASSWORD:jiaoyi_local_demo}
     driver-class-name: com.mysql.cj.jdbc.Driver
@@ -10,6 +10,7 @@ spring:
       maximum-pool-size: 20
       minimum-idle: 2
       connection-timeout: 10000
+      # 读已提交
       transaction-isolation: TRANSACTION_READ_COMMITTED
   sql:
     init:
@@ -30,13 +31,21 @@ server:
         http-only: true
         same-site: strict
 
+# 使用 MyBatis-Plus 访问数据库；瞬时时间统一按 UTC 写入 DATETIME(3)。
+mybatis-plus:
+  type-handlers-package: com.jiaoyi.persistence.handler
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+
 app:
   region-code: DEMO-REGION
   demo:
     enabled: ${JIAOYI_DEMO_ENABLED:true}
   seal:
-    # Demo only: dev key auto-generated at this path. Production must inject an
-    # externally held key (KMS/HSM/independent custodian), never commit it.
+    # 仅用于演示：开发密钥会自动生成到此路径。生产环境必须注入
+    # 由外部托管的密钥（KMS/HSM/独立托管方），绝不可提交到仓库。
     private-key-path: ${JIAOYI_SEAL_PRIVATE_KEY_PATH:.local/seal-key.pem}
     generate-ephemeral: ${JIAOYI_SEAL_EPHEMERAL:false}
   jobs:

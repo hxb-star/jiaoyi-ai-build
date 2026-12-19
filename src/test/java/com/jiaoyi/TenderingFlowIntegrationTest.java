@@ -43,7 +43,7 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         long maxPrice = 1_000_000L; // 10,000.00 元
         long publicitySeconds = 3600;
 
-        // --- Draft, visibility, ownership and publication freeze ---
+        // --- 草稿、可见性、归属与发布冻结 ---
         ResultActions created = postJson("/api/lots", draft("小额办公设备采购", maxPrice, deadline, publicitySeconds), "buyer");
         created.andExpect(status().isCreated());
         JsonNode createdJson = json(created);
@@ -54,18 +54,18 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         assertThat(createdJson.path("lot").path("evaluationRule").asText()).isEqualTo("LOWEST_PRICE_V1");
         assertThat(createdJson.path("lot").path("manage").asBoolean()).isTrue();
 
-        // Suppliers must not see a draft or alter it.
+        // 供应商既不能查看草稿，也不能修改草稿。
         mvc.perform(get("/api/lots/" + lotId).with(httpAuth("supplier_a"))).andExpect(status().isNotFound());
         putJson("/api/lots/" + lotId, draft("篡改名称", maxPrice, deadline, publicitySeconds), "supplier_a")
                 .andExpect(status().isForbidden());
         postAs("/api/lots/" + lotId + "/publish", "supplier_a").andExpect(status().isForbidden());
 
-        // The owning purchaser can edit only while DRAFT.
+        // 所属采购人只能在 DRAFT 状态下编辑。
         ResultActions updated = putJson("/api/lots/" + lotId,
                 draft("小额办公设备采购（更正名称）", maxPrice, deadline, publicitySeconds), "buyer");
         updated.andExpect(status().isOk());
         assertThat(json(updated).path("lot").path("name").asText()).isEqualTo("小额办公设备采购（更正名称）");
-        // A different purchaser organisation is not represented by the fixture; suppliers/regulator are checked at action time.
+        // 测试夹具没有模拟另一家采购人组织；供应商和监管人员的越权操作在动作执行时检查。
 
         ResultActions published = postAs("/api/lots/" + lotId + "/publish", "buyer");
         published.andExpect(status().isOk());
@@ -77,7 +77,7 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
                 .andExpect(status().isConflict());
         postAs("/api/lots/" + lotId + "/publish", "buyer").andExpect(status().isConflict());
 
-        // --- Sealed submissions, resubmission and idempotency ---
+        // --- 密封提交、重新提交与幂等性 ---
         clock.set(T0.plus(Duration.ofMinutes(1)));
         SealedEnvelope envelopeB = envelopeFor(800_000);
         String keyB = "idem-b-00000001";
@@ -88,12 +88,12 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         assertThat(receiptB.path("ciphertextSha256").asText()).hasSize(64);
         long bidB = receiptB.path("bidId").asLong();
 
-        // Replaying the exact request is idempotent: no new version and no second audit event.
+        // 完全重放同一请求是幂等的：不会产生新版本，也不会产生第二条审计事件。
         ResultActions replayB = submitEnvelope("supplier_b", lotId, keyB, envelopeB);
         replayB.andExpect(status().isOk());
         assertThat(json(replayB)).isEqualTo(receiptB);
 
-        // Same key with a different sealed request must be rejected.
+        // 同一个幂等键搭配不同的密封请求必须被拒绝。
         ResultActions reusedKey = submitEnvelope("supplier_b", lotId, keyB, envelopeFor(750_000));
         reusedKey.andExpect(status().isConflict());
         assertThat(json(reusedKey).path("code").asText()).isEqualTo("IDEMPOTENCY_KEY_REUSED");
@@ -114,12 +114,12 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         JsonNode receiptA2 = json(submittedA2);
         assertThat(receiptA2.path("versionNo").asInt()).isEqualTo(2);
 
-        // No accidental additional rows from the idempotent replay.
+        // 幂等重放不得意外多出任何记录行。
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM bid_revision", Integer.class)).isEqualTo(4);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM bid_revision WHERE bid_id = ?", Integer.class, bidB))
                 .isEqualTo(1);
 
-        // Sealed storage: only ciphertext/key envelope/hash metadata is present before opening.
+        // 密封存储：开标前只保存密文、密钥信封和哈希元数据。
         List<Map<String, Object>> revisions = jdbc.queryForList("SELECT * FROM bid_revision");
         String serializedRows = revisions.toString();
         assertThat(serializedRows).doesNotContain("800000").doesNotContain("900000")
@@ -133,7 +133,7 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         assertThat(sealedAuditDetails).hasSize(4)
                 .noneMatch(d -> d.contains("800000") || d.contains("900000") || d.contains("700000"));
 
-        // Before opening, the supplier only sees own receipt metadata; no prices or competitors exist in the response.
+        // 开标前，供应商只能看到自己的回执元数据；响应中不存在任何报价或竞争对手信息。
         JsonNode beforeOpen = detail("supplier_a", lotId);
         assertThat(beforeOpen.path("lot").path("status").asText()).isEqualTo("PUBLISHED");
         assertThat(beforeOpen.path("openingResults")).isEmpty();
@@ -147,17 +147,17 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         assertThat(supplierViewOfOtherBid.toString()).doesNotContain("900000").doesNotContain("800000");
         assertThat(supplierViewOfOtherBid.path("myBid").path("currentVersion").asInt()).isEqualTo(1);
 
-        // Nothing opens before the deadline.
+        // 截止时间之前不会开标。
         assertThat(worker.runDueWork()).isEqualTo(new TickSummary(0, 0, 0, 0));
         assertThat(detail("buyer", lotId).path("lot").path("status").asText()).isEqualTo("PUBLISHED");
 
-        // --- Deadline boundary and opening ---
+        // --- 截止边界与开标 ---
         clock.set(deadline);
         ResultActions late = submitEnvelope("supplier_b", lotId, "idem-b-late-0001", envelopeFor(100_000));
         late.andExpect(status().isConflict());
         assertThat(json(late).path("code").asText()).isEqualTo("BIDDING_CLOSED");
 
-        // A retry of a request already accepted before the deadline returns its original receipt after the deadline.
+        // 对截止前已被接受的请求进行重试，即使在截止后，仍会返回原始回执。
         ResultActions replayAfterDeadline = submitEnvelope("supplier_a", lotId, keyA2, envelopeA2);
         replayAfterDeadline.andExpect(status().isOk());
         assertThat(json(replayAfterDeadline)).isEqualTo(receiptA2);
@@ -172,7 +172,7 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         assertThat(opened.decrypted()).isEqualTo(3);
         assertThat(opened.invalid()).isZero();
 
-        // A retry must not duplicate opening records or events.
+        // 重试不得重复生成开标记录或事件。
         OpeningSummary openingRetry = openingService.openLot(lotId);
         assertThat(openingRetry.transitioned()).isFalse();
         assertThat(openingRetry.status()).isEqualTo("OPENED");
@@ -182,7 +182,7 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         assertThat(auditCount("LOT_OPENED")).isEqualTo(1);
         assertThat(auditCount("BID_OPENED")).isEqualTo(3);
 
-        // After opening, the old lower version from supplier A must not participate.
+        // 开标后，供应商 A 先前报价更低的旧版本不得参与。
         JsonNode afterOpen = detail("supplier_a", lotId);
         assertThat(afterOpen.path("lot").path("status").asText()).isEqualTo("OPENED");
         assertThat(afterOpen.path("openingResults")).hasSize(3);
@@ -195,10 +195,10 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
                 .containsEntry("甲供应商有限公司", 900_000L).containsEntry("丙供应商有限公司", 1_200_000L);
         assertThat(afterOpen.toString()).doesNotContain("700000");
 
-        // Submissions after the end of the bidding window are rejected.
+        // 投标窗口结束后提交的请求会被拒绝。
         submitEnvelope("supplier_b", lotId, "idem-b-after-open", envelopeFor(100_000)).andExpect(status().isConflict());
 
-        // --- Deterministic evaluation and idempotent retry ---
+        // --- 确定性评审与幂等重试 ---
         EvaluationSummary evaluated = evaluationService.evaluateLot(lotId);
         assertThat(evaluated.transitioned()).isTrue();
         assertThat(evaluated.status()).isEqualTo("EVALUATED");
@@ -214,7 +214,7 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         JsonNode afterEval = detail("supplier_b", lotId);
         assertThat(afterEval.path("lot").path("status").asText()).isEqualTo("EVALUATED");
         assertThat(afterEval.path("evaluationResults")).hasSize(3);
-        // Candidate columns stay hidden until publicity actually starts.
+        // 在公示实际开始之前，候选人相关字段始终隐藏。
         assertThat(afterEval.path("lot").path("candidateBidId").isNull()).isTrue();
         assertThat(afterEval.path("lot").path("candidatePriceCents").isNull()).isTrue();
         assertThat(afterEval.path("lot").path("awardable").asBoolean()).isFalse();
@@ -235,7 +235,7 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         assertThat(bidStatuses).containsExactlyInAnyOrder(
                 supplierAOrgId + ":VALID", supplierBOrgId + ":VALID", supplierCOrgId + ":INVALID");
 
-        // --- Candidate publicity ---
+        // --- 中标候选人公示 ---
         PublicitySummary publicity = publicityService.startPublicity(lotId);
         assertThat(publicity.transitioned()).isTrue();
         assertThat(publicity.status()).isEqualTo("PUBLICITY");
@@ -253,12 +253,12 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         assertThat(duringPublicity.path("winner").path("supplierName").asText()).isEqualTo("乙供应商有限公司");
         assertThat(duringPublicity.path("winner").path("priceCents").asLong()).isEqualTo(800_000L);
 
-        // Once everything is public, further retries still do nothing.
+        // 所有信息公开后，继续重试仍然不会产生任何变化。
         int auditBeforeRetry = jdbc.queryForObject("SELECT COUNT(*) FROM audit_log", Integer.class);
         assertThat(worker.runDueWork()).isEqualTo(new TickSummary(0, 0, 0, 0));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_log", Integer.class)).isEqualTo(auditBeforeRetry);
 
-        // --- Publicity gate, authorisation and award ---
+        // --- 公示期校验、权限与定标 ---
         clock.set(deadline.plusSeconds(1800));
         ResultActions earlyAward = postAs("/api/lots/" + lotId + "/award", "buyer");
         earlyAward.andExpect(status().isConflict());
@@ -281,7 +281,7 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         assertThat(auditCount("LOT_AWARDED")).isEqualTo(1);
         postAs("/api/lots/" + lotId + "/award", "buyer").andExpect(status().isConflict());
 
-        // --- Archive and immutability ---
+        // --- 归档与不可变性 ---
         postAs("/api/lots/" + lotId + "/archive", "supplier_a").andExpect(status().isForbidden());
         int auditBeforeArchive = jdbc.queryForObject("SELECT COUNT(*) FROM audit_log", Integer.class);
         ResultActions archived = postAs("/api/lots/" + lotId + "/archive", "buyer");
@@ -298,7 +298,7 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         assertThat(Hashes.sha256Hex(snapshotJson)).isEqualTo(archivedJson.path("archive").path("snapshotSha256").asText());
         assertThat(snapshotJson).contains("LOWEST_PRICE_V1").contains("\"rankNo\":1").contains("\"status\":\"AWARDED\"");
 
-        // Frozen and immutable after archive.
+        // 归档后一切均已冻结且不可变更。
         submitEnvelope("supplier_a", lotId, "idem-a-after-arch", envelopeFor(500_000))
                 .andExpect(status().isConflict());
         putJson("/api/lots/" + lotId, draft("归档后篡改", maxPrice, deadline, publicitySeconds), "buyer")
@@ -307,14 +307,14 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         postAs("/api/lots/" + lotId + "/award", "buyer").andExpect(status().isConflict());
         assertThat(detail("supplier_a", lotId).path("lot").path("status").asText()).isEqualTo("ARCHIVED");
 
-        // Archive retry returns the same snapshot atomically, without another audit entry.
+        // 归档重试会原子地返回同一份快照，且不会新增审计记录。
         ResultActions archivedRetry = postAs("/api/lots/" + lotId + "/archive", "buyer");
         archivedRetry.andExpect(status().isOk());
         assertThat(json(archivedRetry).path("archive").path("snapshotSha256").asText())
                 .isEqualTo(archivedJson.path("archive").path("snapshotSha256").asText());
         assertThat(auditCount("LOT_ARCHIVED")).isEqualTo(1);
 
-        // --- Audit trail, authorisation and verification ---
+        // --- 审计记录、权限与校验 ---
         getAs("/api/lots/" + lotId + "/audit", "supplier_a").andExpect(status().isForbidden());
         getAs("/api/lots/" + lotId + "/audit", "supervisor").andExpect(status().isOk());
         ResultActions auditResult = getAs("/api/lots/" + lotId + "/audit", "buyer");
@@ -329,7 +329,7 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
                 "BID_SEALED", "BID_SEALED", "BID_SEALED", "BID_SEALED",
                 "LOT_OPENED", "BID_OPENED", "BID_OPENED", "BID_OPENED",
                 "LOT_EVALUATED", "CANDIDATE_PUBLICITY_STARTED", "LOT_AWARDED", "LOT_ARCHIVED");
-        // The snapshot's pinned audit head is the immediate predecessor of the archive event thanks to the chain-head lock.
+        // 得益于链头锁，快照中固定的审计链头正是归档事件的直接前驱。
         JsonNode archiveEvent = auditEntries.get(auditEntries.size() - 1);
         assertThat(archiveEvent.path("action").asText()).isEqualTo("LOT_ARCHIVED");
         assertThat(archiveEvent.path("prevHash").asText())
@@ -343,7 +343,7 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
         assertThat(verification.path("brokenAtSeq").isNull()).isTrue();
         assertThat(verification.path("totalEntries").asInt()).isEqualTo(auditEntries.size());
 
-        // Unauthenticated access is always rejected.
+        // 未经认证的访问一律被拒绝。
         mvc.perform(get("/api/lots")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/audit/verify")).andExpect(status().isUnauthorized());
     }

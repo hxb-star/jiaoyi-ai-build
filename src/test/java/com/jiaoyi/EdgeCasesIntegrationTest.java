@@ -43,7 +43,7 @@ class EdgeCasesIntegrationTest extends IntegrationTestBase {
         assertThat(jdbc.queryForObject("SELECT status FROM bid WHERE lot_id = ? AND supplier_org_id = ?",
                 String.class, lotId, supplierAOrgId)).isEqualTo("WITHDRAWN");
 
-        // Repeating the withdrawal while still in the bidding window is a harmless no-op.
+        // 在投标窗口内重复撤回是无害的空操作。
         postAs("/api/lots/" + lotId + "/bids/withdraw", "supplier_a").andExpect(status().isOk());
         assertThat(auditCount("BID_WITHDRAWN")).isEqualTo(1);
 
@@ -90,7 +90,7 @@ class EdgeCasesIntegrationTest extends IntegrationTestBase {
         ciphertext[ciphertext.length - 1] ^= 0x01;
         SealedEnvelope tampered = new SealedEnvelope(original.keyId(), original.wrappedKey(), original.iv(),
                 Base64.getEncoder().encodeToString(ciphertext));
-        // A sealed envelope cannot be validated without decrypting; it is accepted as a sealed candidate and caught at opening.
+        // 密封信封不先解密就无法校验其内容；它会被当作密封候选接受，到开标时才会被发现。
         submitEnvelope("supplier_b", lotId, "idem-b-tamper-0001", tampered).andExpect(status().isOk());
 
         clock.set(deadline);
@@ -141,7 +141,7 @@ class EdgeCasesIntegrationTest extends IntegrationTestBase {
         postAs("/api/lots/" + lotId + "/bids/withdraw", "supplier_a").andExpect(status().isOk());
 
         clock.set(deadline);
-        // Repeating a withdrawal is idempotent only inside the bidding window; after the deadline it is rejected.
+        // 重复撤回仅在投标窗口内是幂等的；超过截止时间后会被拒绝。
         postAs("/api/lots/" + lotId + "/bids/withdraw", "supplier_a").andExpect(status().isConflict());
         assertThat(auditCount("BID_WITHDRAWN")).isEqualTo(1);
         TickSummary firstTick = worker.runDueWork();

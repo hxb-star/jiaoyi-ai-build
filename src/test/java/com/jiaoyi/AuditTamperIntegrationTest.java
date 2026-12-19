@@ -32,7 +32,7 @@ class AuditTamperIntegrationTest extends IntegrationTestBase {
         assertThat(result.path("brokenAtSeq").asLong()).isEqualTo(1);
         assertThat(result.path("headHash").asText()).hasSize(64);
 
-        // The per-lot timeline still shows the stored (tampered) value; verification is what detects it.
+        // 按标段查询的时间线仍会显示已存储（已被篡改）的值；真正发现篡改的是校验接口。
         JsonNode timeline = json(getAs("/api/lots/" + lotId + "/audit", "buyer").andExpect(status().isOk()));
         assertThat(timeline).hasSize(1);
         assertThat(timeline.get(0).path("action").asText()).isEqualTo("PROJECT_CREATED");
@@ -56,11 +56,11 @@ class AuditTamperIntegrationTest extends IntegrationTestBase {
     void recomputingOnlyTheEntryHashCannotHideChangedContentWithoutBreakingTheNextLink() throws Exception {
         createDraft("审计篡改-改内容并重算本条");
         createDraft("审计篡改-下一条");
-        // Attacker with DB access changes seq=1 content and recomputes seq=1's own entry_hash,
-        // but cannot make seq=2 (or an external anchor) accept a different prev_hash without also rewriting the tail.
+        // 拥有数据库访问权限的攻击者修改 seq=1 的内容，并重新计算 seq=1 自己的 entry_hash，
+        // 但若不同时重写后续链条，就无法让 seq=2（或外部锚点）接受不同的 prev_hash。
         jdbc.update("UPDATE audit_log SET details_json = CONCAT(details_json, ' ') WHERE seq = 1");
-        // Simulate an attacker who also recomputes seq=1's own entry_hash with the application's exact formula.
-        // Its changed hash no longer matches seq=2.prev_hash, so verification detects the break at the next link.
+        // 模拟攻击者同时使用应用完全相同的公式，重新计算 seq=1 自己的 entry_hash。
+        // 改变后的哈希不再匹配 seq=2.prev_hash，因此校验会在下一个链节发现断链。
         String detailsJson = jdbc.queryForObject("SELECT details_json FROM audit_log WHERE seq = 1", String.class);
         String prevHash = jdbc.queryForObject("SELECT prev_hash FROM audit_log WHERE seq = 1", String.class);
         Long actorId = jdbc.queryForObject("SELECT actor_id FROM audit_log WHERE seq = 1", Long.class);
