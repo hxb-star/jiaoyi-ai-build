@@ -129,6 +129,14 @@ public class LotRepository {
                 .set(TenderLotEntity::getUpdatedAt, now));
     }
 
+    /** 公示期出现成立的异议/投诉后终止采购：只允许 PUBLICITY→FAILED。 */
+    public int markTerminatedFromPublicity(long id, Instant now, String reason) {
+        return lots.update(null, statusUpdate(id, LotStatus.PUBLICITY)
+                .set(TenderLotEntity::getStatus, LotStatus.FAILED.name())
+                .set(TenderLotEntity::getFailureReason, reason)
+                .set(TenderLotEntity::getUpdatedAt, now));
+    }
+
     public int startPublicity(long id, Instant now, Instant publicityEndAt) {
         return lots.update(null, statusUpdate(id, LotStatus.EVALUATED)
                 .isNotNull(TenderLotEntity::getCandidateBidId)

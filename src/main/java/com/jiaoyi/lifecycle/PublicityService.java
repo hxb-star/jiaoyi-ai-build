@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.jiaoyi.audit.Actor;
 import com.jiaoyi.audit.AuditService;
+import com.jiaoyi.announcement.AnnouncementService;
 import com.jiaoyi.common.ApiException;
 import com.jiaoyi.common.TimeSource;
 import com.jiaoyi.lot.LotRepository;
@@ -25,11 +26,14 @@ public class PublicityService {
 
     private final LotRepository lots;
     private final AuditService audit;
+    private final AnnouncementService announcements;
     private final TimeSource timeSource;
 
-    public PublicityService(LotRepository lots, AuditService audit, TimeSource timeSource) {
+    public PublicityService(LotRepository lots, AuditService audit, AnnouncementService announcements,
+                            TimeSource timeSource) {
         this.lots = lots;
         this.audit = audit;
+        this.announcements = announcements;
         this.timeSource = timeSource;
     }
 
@@ -63,6 +67,7 @@ public class PublicityService {
         details.put("publicityEndAt", end.toString());
         details.put("publicitySeconds", lot.publicitySeconds());
         audit.append(lotId, Actor.SYSTEM, "CANDIDATE_PUBLICITY_STARTED", details);
+        announcements.announceCandidate(lot, end, now);
         return new PublicitySummary(lotId, LotStatus.PUBLICITY.name(), true, end);
     }
 }
