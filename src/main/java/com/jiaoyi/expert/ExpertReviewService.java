@@ -147,6 +147,14 @@ public class ExpertReviewService {
         EvaluationOutcome base = evaluateBase(lot);
         Instant now = timeSource.now().truncatedTo(ChronoUnit.MILLIS);
         if (base.winnerBidId() == null) {
+            // 与最低价规则保持同一可追溯语义：即使直接流标，也要固化每条无效结论和投标状态。
+            for (EvaluationDecision decision : base.decisions()) {
+                evaluations.insert(lotId, decision.bidId(), decision.supplierOrgId(), "INVALID",
+                        decision.priceCents(), decision.reason(), null, now);
+                if (bids.markEvaluated(decision.bidId(), false, now) != 1) {
+                    throw new IllegalStateException("专家评审流标更新投标状态失败: bidId=" + decision.bidId());
+                }
+            }
             if (lots.markFailed(lotId, now, base.failureReason()) != 1) {
                 throw ApiException.conflict("CONCURRENT_STATE_CHANGE", "标段状态已变化，请重试");
             }
@@ -196,7 +204,7 @@ public class ExpertReviewService {
             throw ApiException.conflict("EXPERT_REVIEW_STATE_CONFLICT", "当前状态不接受专家评分");
         }
         LotExtension panel = requiredPanel(lotId);
-        if (!panel.expertScorerIds().contains(actor.id())) {
+        if (actor.role() != Role.EXPERT || !panel.expertScorerIds().contains(actor.id())) {
             throw ApiException.forbidden("EXPERT_NOT_ASSIGNED", "当前账号不是本标段分配的评分专家");
         }
         ExpertReview active = reviews.findActive(lotId)
@@ -262,7 +270,8 @@ public class ExpertReviewService {
             throw ApiException.conflict("EXPERT_REVIEW_STATE_CONFLICT", "当前状态不能退回重评");
         }
         LotExtension panel = requiredPanel(lotId);
-        if (panel.expertReviewerUserId() == null || panel.expertReviewerUserId() != actor.id()) {
+        if (actor.role() != Role.EXPERT || panel.expertReviewerUserId() == null
+                || panel.expertReviewerUserId() != actor.id()) {
             throw ApiException.forbidden("EXPERT_NOT_ASSIGNED", "只有本标段复核专家可以退回或确认");
         }
         ExpertReview active = reviews.findActive(lotId)
@@ -301,7 +310,8 @@ public class ExpertReviewService {
             throw ApiException.conflict("EXPERT_REVIEW_STATE_CONFLICT", "当前状态不能复核确认");
         }
         LotExtension panel = requiredPanel(lotId);
-        if (panel.expertReviewerUserId() == null || panel.expertReviewerUserId() != actor.id()) {
+        if (actor.role() != Role.EXPERT || panel.expertReviewerUserId() == null
+                || panel.expertReviewerUserId() != actor.id()) {
             throw ApiException.forbidden("EXPERT_NOT_ASSIGNED", "只有本标段复核专家可以退回或确认");
         }
         ExpertReview active = reviews.findActive(lotId)

@@ -213,9 +213,9 @@ public class FinanceRepository {
         return callbacks.claimEvent(channel, eventId, bodySha256, now);
     }
 
-    public void finishCallback(String channel, String eventId, String eventType, String orderNo,
-                               String outcome, int responseStatus, String responseBody, Instant now) {
-        callbacks.finishEvent(channel, eventId, eventType, orderNo, outcome, responseStatus,
+    public int finishCallback(String channel, String eventId, String eventType, String orderNo,
+                              String outcome, int responseStatus, String responseBody, Instant now) {
+        return callbacks.finishEvent(channel, eventId, eventType, orderNo, outcome, responseStatus,
                 responseBody, now);
     }
 

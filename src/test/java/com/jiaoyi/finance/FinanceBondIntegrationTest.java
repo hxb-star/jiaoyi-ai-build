@@ -8,9 +8,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
@@ -26,6 +33,7 @@ class FinanceBondIntegrationTest extends IntegrationTestBase {
 
     private static final String CALLBACK_SECRET = "local-demo-finance-secret";
     private static final String CALLBACK_URL = "/api/finance/callbacks/";
+    @Autowired FinanceCallbackService callbackService;
 
     @Test
     void requiresActiveBondOnlyForNewBidWritesAndKeepsIdempotentReplay() throws Exception {
@@ -169,6 +177,90 @@ class FinanceBondIntegrationTest extends IntegrationTestBase {
                 String.class)).isEqualTo("REJECTED");
     }
 
+    @Test
+    void oversizedFieldsAndCrossChannelCallbacksAreRejectedWithoutStateChange() throws Exception {
+        long lotId = lotWithBond(50000);
+        JsonNode bond = applyBond(lotId, "supplier_a", "GUARANTEE", T0.plusSeconds(7200));
+        String orderNo = bond.path("orders").get(0).path("orderNo").asText();
+        long timestamp = clock.now().getEpochSecond();
+
+        ResultActions tooLongId = callbackRawAt("BANK", "e".repeat(101), orderNo, "ORDER_SUCCEEDED",
+                50000, "EXT-LONG-ID", timestamp, T0, null);
+        tooLongId.andExpect(status().isBadRequest());
+        assertThat(json(tooLongId).path("code").asText()).isEqualTo("CALLBACK_EVENT_ID_INVALID");
+        assertThat(callbackCount()).isZero();
+        assertThat(bondStatus(lotId)).isEqualTo("PENDING");
+
+        String tooLongEventType = "ORDER_SUCCEEDED_" + "X".repeat(30);
+        ResultActions tooLongType = callbackRawAt("BANK", "evt-too-long-type", orderNo, tooLongEventType,
+                50000, "EXT-LONG-TYPE", timestamp, T0, null);
+        tooLongType.andExpect(status().isBadRequest());
+        assertThat(json(tooLongType).path("code").asText()).isEqualTo("CALLBACK_FIELD_TOO_LONG");
+        assertThat(jdbc.queryForObject(
+                "SELECT outcome FROM finance_callback WHERE channel='BANK' AND event_id='evt-too-long-type'",
+                String.class)).isEqualTo("REJECTED");
+        assertThat(bondStatus(lotId)).isEqualTo("PENDING");
+
+        // 同一已验签拒绝事件重放返回固定响应，不能抛 500 或重复落库。
+        ResultActions rejectedReplay = callbackRawAt("BANK", "evt-too-long-type", orderNo,
+                tooLongEventType, 50000, "EXT-LONG-TYPE", timestamp, T0, null);
+        rejectedReplay.andExpect(status().isBadRequest());
+        assertThat(json(rejectedReplay).path("duplicate").asBoolean()).isTrue();
+        assertThat(callbackCount()).isEqualTo(1);
+
+        ResultActions crossChannel = callbackRawAt("PAY", "evt-cross-channel", orderNo,
+                "ORDER_SUCCEEDED", 50000, "EXT-CROSS", timestamp, T0, null);
+        crossChannel.andExpect(status().isBadRequest());
+        assertThat(json(crossChannel).path("code").asText()).isEqualTo("CALLBACK_CHANNEL_MISMATCH");
+        assertThat(bondStatus(lotId)).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT status FROM finance_order WHERE order_no = ?",
+                String.class, orderNo)).isEqualTo("PENDING");
+        assertThat(auditCount("BID_BOND_ACTIVATED")).isZero();
+    }
+
+    @Test
+    void concurrentSameEventCallbackAppliesOnceAndReplaysStoredResponse() throws Exception {
+        long lotId = lotWithBond(50000);
+        JsonNode bond = applyBond(lotId, "supplier_a", "CASH", null);
+        String orderNo = bond.path("orders").get(0).path("orderNo").asText();
+        long timestamp = T0.getEpochSecond();
+        String eventId = "evt-concurrent-" + lotId;
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("eventType", "ORDER_SUCCEEDED");
+        payload.put("orderNo", orderNo);
+        payload.put("amountCents", 50000);
+        payload.put("externalTradeNo", "EXT-CONCURRENT");
+        payload.put("occurredAt", T0.toString());
+        String rawBody = objectMapper.writeValueAsString(payload);
+        String signature = FinanceSignature.sign(CALLBACK_SECRET, Long.toString(timestamp), "PAY",
+                eventId, rawBody);
+        CyclicBarrier barrier = new CyclicBarrier(2);
+        Callable<FinanceCallbackResult> call = () -> {
+            barrier.await();
+            return callbackService.handle("PAY", eventId, Long.toString(timestamp), signature, rawBody);
+        };
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<FinanceCallbackResult>> futures = pool.invokeAll(List.of(call, call));
+            int applied = 0;
+            int duplicates = 0;
+            for (Future<FinanceCallbackResult> future : futures) {
+                FinanceCallbackResult result = future.get();
+                assertThat(result.status()).isEqualTo(200);
+                applied += result.duplicate() ? 0 : 1;
+                duplicates += result.duplicate() ? 1 : 0;
+                assertThat(json(result.body()).path("bondStatus").asText()).isEqualTo("ACTIVE");
+            }
+            assertThat(applied).isEqualTo(1);
+            assertThat(duplicates).isEqualTo(1);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(bondStatus(lotId)).isEqualTo("ACTIVE");
+        assertThat(callbackCount()).isEqualTo(1);
+        assertThat(auditCount("BID_BOND_ACTIVATED")).isEqualTo(1);
+    }
+
     private long lotWithBond(long bondCents) throws Exception {
         Map<String, Object> draft = draft("担保测试项目", 100000, T0.plusSeconds(3600), 60);
         draft.put("bidBondCents", bondCents);
@@ -258,5 +350,9 @@ class FinanceBondIntegrationTest extends IntegrationTestBase {
     private int callbackCount() {
         Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM finance_callback", Integer.class);
         return count == null ? 0 : count;
+    }
+
+    private JsonNode json(String body) throws Exception {
+        return objectMapper.readTree(body);
     }
 }

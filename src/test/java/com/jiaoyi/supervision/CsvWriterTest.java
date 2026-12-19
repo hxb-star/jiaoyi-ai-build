@@ -21,6 +21,7 @@ class CsvWriterTest {
         assertThat(CsvWriter.escape("-1")).isEqualTo("'-1");
         assertThat(CsvWriter.escape("@x")).isEqualTo("'@x");
         assertThat(CsvWriter.escape("\tfoo")).startsWith("'");
+        assertThat(CsvWriter.escape("\nfoo")).isEqualTo("\"'\nfoo\"");
         assertThat(CsvWriter.escape("=SUM(1,1),\"x\"")).isEqualTo("\"'=SUM(1,1),\"\"x\"\"\"");
     }
 

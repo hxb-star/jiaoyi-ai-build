@@ -3,7 +3,7 @@
 一个地区、一条采购业务线、最低有效报价自动评审的电子招投标交易核心。  
 技术栈：**JDK 17 + Spring Boot 3.5.15 + MySQL + MyBatis-Plus 3.5.17 + Spring Security**，**不使用 Flyway/Liquibase**，不自动建表；业务时间以数据库 UTC 时钟为准。
 
-> 当前交付：第一阶段密封最低价交易核心 + 第二阶段资金担保、公告异议、专家评审与监管查询导出。数据访问统一使用 MyBatis-Plus 3.5.17；数据库升级到 `V002__phase2.sql`。自动化测试使用真实 MySQL 5.7.30，测试结果见第 5 节。
+> 当前交付：第一阶段密封最低价交易核心 + 第二阶段资金担保、公告异议、专家评审与监管查询导出。数据访问统一使用 MyBatis-Plus 3.5.17；数据库升级到 `V002__phase2.sql` 与 `V003__phase2_hardening.sql`。自动化测试使用真实 MySQL 5.7.30，测试结果见第 5 节。
 
 ## 1. 第一阶段做了什么
 
@@ -62,7 +62,7 @@ cd C:\java\workspace\AICoding\jiaoyi-ai-build
 # 1) 确认本机 3306 的 MySQL 服务正在运行（Windows 服务名 mysql）
 Get-Service mysql
 
-# 2) 运行自动化测试（真实 MySQL 测试库 jiaoyi_ai_test；58 tests）
+# 2) 运行自动化测试（真实 MySQL 测试库 jiaoyi_ai_test；61 tests）
 mvn test
 
 # 3) 启动应用（默认 8080）。也可 mvn -DskipTests package 后 java -jar target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar
@@ -75,7 +75,7 @@ mvn spring-boot:run
 
 ### 使用你自己的 MySQL
 
-默认配置已指向 `127.0.0.1:3306`。在全新的 MySQL 上部署时，先按版本顺序执行 `src/main/resources/db/schema/V001__init.sql`、`V002__phase2.sql`（均幂等、可重复执行建表部分；**无 Flyway、无 Liquibase、无应用自动建表**）并给应用账号授予 `jiaoyi_ai` / `jiaoyi_ai_test` 的权限，然后按需通过环境变量覆盖：
+默认配置已指向 `127.0.0.1:3306`。在全新的 MySQL 上部署时，先按版本顺序执行 `src/main/resources/db/schema/V001__init.sql`、`V002__phase2.sql`、`V003__phase2_hardening.sql`（均可重复执行；**无 Flyway、无 Liquibase、无应用自动建表**）并给应用账号授予 `jiaoyi_ai` / `jiaoyi_ai_test` 的权限，然后按需通过环境变量覆盖：
 
 ```
 JIAOYI_DB_URL=jdbc:mysql://127.0.0.1:3306/jiaoyi_ai?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true
@@ -297,7 +297,7 @@ UTC（协调世界时）是全球统一的时间参考系。**UTC 时间点**是
 mvn test
 ```
 
-2026-12-19 本机 `mvn test` 结果：**Tests run: 58, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS**（真实 MySQL 5.7.30）。`mvn -DskipTests package` 产出可执行 `target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar`。第一阶段 32 个用例全部保留并与新用例一起通过。
+2026-12-19 本机 `mvn test` 结果：**Tests run: 61, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS**（真实 MySQL 5.7.30）。`mvn -DskipTests package` 产出可执行 `target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar`。第一阶段 32 个用例全部保留并与新用例一起通过。
 
 | 测试类 | 数量 | 验证点 |
 |---|---:|---|
@@ -319,13 +319,13 @@ mvn test
 |---|---:|---|
 | `Phase2FoundationTest` | 2 | V002 九张表存在；EXPERT 角色、EXPERT_REVIEW 状态与披露边界 |
 | `FinanceSignatureTest` | 1 | 回调 HMAC 稳定、任一字段/密钥篡改验签失败 |
-| `FinanceBondIntegrationTest` | 4 | 担保申请/投标准入、幂等回执不误伤、保函有效期、验签/时间窗、事件重放与冲突、失败激活不可投、终态不被迟到失败反转 |
+| `FinanceBondIntegrationTest` | 6 | 担保申请/投标准入、幂等回执不误伤、保函有效期、验签/时间窗、事件重放与冲突、失败激活不可投、终态不被迟到失败反转、超长字段/跨渠道拒绝、并发同事件只生效一次 |
 | `FinanceSettlementIntegrationTest` | 3 | 定标退还落标、没收窗口、归档退还、失败补偿与并发唯一、归档后迟到激活仍可结算 |
 | `FinanceReconciliationIntegrationTest` | 2 | 五类对账结果、金额优先、重复行拒绝、权限、未来订单排除 |
 | `ObjectionAwardGateIntegrationTest` | 3 | 公示期案件阻断定标、驳回解除、成立后只能终止并触发担保退款、角色/投标人/时间边界 |
 | `AnnouncementIntegrationTest` | 1 | 候选人/中标公告只在提交后公开、无泄露字段、草稿不生成 |
 | `ExpertScoreRankerTest` | 2 | 总分→报价→提交时间→投标 ID 的稳定排序 |
-| `ExpertReviewIntegrationTest` | 2 | 面板校验、独立评分可见性、覆盖/范围/重复提交、复核退回新轮、确认排名、重复确认防重 |
+| `ExpertReviewIntegrationTest` | 3 | 面板校验与身份隐藏、独立评分可见性、覆盖/范围/重复提交、复核退回新轮、确认排名、重复确认防重、无有效投标仍固化无效结论 |
 | `CsvWriterTest` | 2 | CSV 转义、BOM/CRLF、公式注入前缀防护 |
 | `SupervisionIntegrationTest` | 3 | 监管总览/筛选/分页/权限、CSV 导出安全、归档快照 v2 字段与摘要 |
 
@@ -371,6 +371,7 @@ jiaoyi-ai-build/
    │  ├─ application.yml                端口 8080、DB/演示/密钥/任务配置
    │  ├─ db/schema/V001__init.sql       第一阶段表结构
    │  ├─ db/schema/V002__phase2.sql     第二阶段新增九张表（含唯一约束生成列）
+   │  ├─ db/schema/V003__phase2_hardening.sql  回调事件键大小写敏感加固
    │  └─ static/                        index.html、app.js、styles.css（无外部 CDN）
    └─ test/
       ├─ resources/application-test.yml 测试库、测试 profile 幂等执行同一 SQL 脚本、禁用调度与演示数据
@@ -379,7 +380,7 @@ jiaoyi-ai-build/
 
 ## 7. 数据库与运维约束
 
-- **不使用 Flyway/Liquibase**。变更做法：新增 `src/main/resources/db/schema/V002__phase2.sql` 等纯 SQL，先评审、在测试库演练、由 DBA/发布流程按版本顺序执行并留执行记录；生产 `spring.sql.init.mode=never`，应用不自动建表/改表。测试 profile 为让 58 个自动化测试自初始化，按顺序幂等执行 `V001__init.sql`、`V002__phase2.sql`。
+- **不使用 Flyway/Liquibase**。变更做法：新增 `src/main/resources/db/schema/V002__phase2.sql`、`V003__phase2_hardening.sql` 等纯 SQL，先评审、在测试库演练、由 DBA/发布流程按版本顺序执行并留执行记录；生产 `spring.sql.init.mode=never`，应用不自动建表/改表。测试 profile 为让 61 个自动化测试自初始化，按顺序幂等执行 `V001__init.sql`、`V002__phase2.sql`、`V003__phase2_hardening.sql`。
 - 金额一律 `BIGINT` 分；时间一律 UTC `DATETIME(3)`，JVM 用 `Instant`/UTC `LocalDateTime`；JDBC 连接 `serverTimezone=UTC`，MyBatis-Plus 通过 `UtcInstantTypeHandler` 按 UTC 读写时间。
 - 关键 SQL 的兼容性：使用 `LOCK IN SHARE MODE`（5.7/8.0 均支持）、`ON DUPLICATE KEY UPDATE`、普通 `FOR UPDATE`，**未使用** `SKIP LOCKED` 或窗口函数。测试机器 MySQL 5.7.30；生产推荐 MySQL 8.0。
 - 生产建议：独立运行时数据库账号只授予业务所需权限（审计日志只 `SELECT, INSERT`）；开启备份/PITR；把定时任务告警接入监控；HTTPS 终止与 WAF；限制上传/请求大小；日志脱敏（当前未记录请求体，报价明文从不到服务端直到开标内存处理）。

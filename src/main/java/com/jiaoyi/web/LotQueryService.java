@@ -152,8 +152,12 @@ public class LotQueryService {
         Long visibleCandidatePriceCents = candidateVisible ? lot.candidatePriceCents() : null;
         LotExtension extension = extensions.findByLot(lotId).orElse(null);
         long bidBondCents = extension == null ? 0L : extension.bidBondCents();
-        List<Long> expertScorerIds = extension == null ? List.of() : extension.expertScorerIds();
-        Long expertReviewerUserId = extension == null ? null : extension.expertReviewerUserId();
+        boolean canViewExpertPanel = me.role() == Role.SUPERVISOR
+                || (me.role() == Role.PURCHASER && ProjectAccess.canManage(me, project));
+        List<Long> expertScorerIds = canViewExpertPanel && extension != null
+                ? extension.expertScorerIds() : List.of();
+        Long expertReviewerUserId = canViewExpertPanel && extension != null
+                ? extension.expertReviewerUserId() : null;
         LotInfo lotInfo = new LotInfo(lot.id(), lot.projectId(), lot.lotNo(), lot.name(), lot.maxPriceCents(),
                 lot.bidDeadline(), lot.publicitySeconds(), lot.evaluationRule(), lot.status().name(),
                 lot.publishedAt(), lot.openedAt(), lot.evaluatedAt(), lot.publicityEndAt(),

@@ -14,6 +14,7 @@ spring:
       schema-locations:
         - classpath:db/schema/V001__init.sql
         - classpath:db/schema/V002__phase2.sql
+        - classpath:db/schema/V003__phase2_hardening.sql
       continue-on-error: false
 
 app:

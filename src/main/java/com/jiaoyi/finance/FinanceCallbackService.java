@@ -62,6 +62,10 @@ public class FinanceCallbackService {
         if (!FinanceSignature.verify(secret, timestamp, channel.name(), eventId, rawBody, signature)) {
             return simpleError(401, "CALLBACK_SIGNATURE_INVALID", "回调签名校验失败");
         }
+        if (eventId.length() > 100 || !eventId.matches("[A-Za-z0-9._:-]+")) {
+            return simpleError(400, "CALLBACK_EVENT_ID_INVALID",
+                    "回调事件 ID 必须为 1 到 100 位字母、数字、点、下划线、冒号或连字符");
+        }
         String bodyHash = Hashes.sha256Hex(rawBody);
         Optional<FinanceCallbackEvent> existing = finance.findCallback(channel.name(), eventId);
         if (existing.isPresent()) {
@@ -92,8 +96,16 @@ public class FinanceCallbackService {
                     errorJson("CALLBACK_BODY_INVALID", "回调请求体格式不正确"), now);
         }
         if (isBlank(payload.orderNo()) || isBlank(payload.eventType())) {
-            return finish(channel, eventId, payload.eventType(), payload.orderNo(), "REJECTED", 400,
+            return finish(channel, eventId, truncateNullable(payload.eventType(), 32),
+                    truncateNullable(payload.orderNo(), 40), "REJECTED", 400,
                     errorJson("CALLBACK_BODY_INVALID", "回调订单号与事件类型不能为空"), now);
+        }
+        if (payload.orderNo().length() > 40 || payload.eventType().length() > 32
+                || (payload.externalTradeNo() != null && payload.externalTradeNo().length() > 80)) {
+            // 先校验列宽，避免 MySQL 严格模式抛错回滚，或 INSERT IGNORE 静默截断事件 ID 造成幂等失效。
+            return finish(channel, eventId, truncate(payload.eventType(), 32),
+                    truncate(payload.orderNo(), 40), "REJECTED", 400,
+                    errorJson("CALLBACK_FIELD_TOO_LONG", "回调字段超过协议长度限制"), now);
         }
         Optional<FinanceOrder> snapshot = finance.findOrderByOrderNo(payload.orderNo());
         if (snapshot.isEmpty()) {
@@ -111,6 +123,11 @@ public class FinanceCallbackService {
         Bond bond = bondOpt.get();
         FinanceOrder order = orderOpt.get();
 
+        if (order.channel() != channel) {
+            return finish(channel, eventId, payload.eventType(), payload.orderNo(), "REJECTED", 400,
+                    responseJson(eventId, order, bond, false, false, false, "REJECTED",
+                            "CALLBACK_CHANNEL_MISMATCH", "回调渠道与订单渠道不一致"), now);
+        }
         if (payload.amountCents() == null || payload.amountCents() != order.amountCents()) {
             return finish(channel, eventId, payload.eventType(), payload.orderNo(), "REJECTED", 400,
                     responseJson(eventId, order, bond, false, false, false, "REJECTED",
@@ -209,7 +226,11 @@ public class FinanceCallbackService {
 
     private FinanceCallbackResult finish(FinanceChannel channel, String eventId, String eventType,
                                          String orderNo, String outcome, int status, String body, Instant now) {
-        finance.finishCallback(channel.name(), eventId, eventType, orderNo, outcome, status, body, now);
+        int updated = finance.finishCallback(channel.name(), eventId, eventType, orderNo, outcome,
+                status, body, now);
+        if (updated != 1) {
+            throw new IllegalStateException("回调事件结果保存失败: channel=" + channel + ", eventId=" + eventId);
+        }
         return new FinanceCallbackResult(status, body, false);
     }
 
@@ -274,5 +295,9 @@ public class FinanceCallbackService {
 
     private static String truncate(String value, int max) {
         return value.length() <= max ? value : value.substring(0, max);
+    }
+
+    private static String truncateNullable(String value, int max) {
+        return value == null ? null : truncate(value, max);
     }
 }

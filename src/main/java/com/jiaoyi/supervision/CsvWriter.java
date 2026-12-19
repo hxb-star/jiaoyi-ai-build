@@ -16,7 +16,7 @@ public final class CsvWriter {
         if (!safe.isEmpty()) {
             char first = safe.charAt(0);
             if (first == '=' || first == '+' || first == '-' || first == '@'
-                    || first == '\t' || first == '\r') {
+                    || first == '\t' || first == '\r' || first == '\n') {
                 safe = "'" + safe;
             }
         }

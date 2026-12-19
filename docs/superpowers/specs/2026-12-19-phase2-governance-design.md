@@ -45,7 +45,7 @@
 - 投标要求担保时，只对“没有既有成功幂等回执、准备新写入版本”的请求检查担保：先按原逻辑查 `(supplier_org_id, idempotency_key)`，相同指纹直接返回原回执，不受之后担保已退还/过期影响；通过后才要求担保 `ACTIVE` 且未过期。检查发生在标段共享锁、投标行锁之后。担保查询与开标/评标解耦。
 - 定标事务先锁标段行，再在同一事务中检查公示期和阻断案件；案件提交/处理也先锁标段行。并发下要么定标先提交而案件提交被拒，要么案件使定标看到阻断。
 - 专家评分提交、复核确认和退回均在标段行锁下串行化；评分按轮次只追加。当前轮次任何评分专家都不能看到其他专家评分。
-- 回调先验签再读写业务数据。签名使用常量时间比较；原文哈希覆盖实际收到的原始字节；同一渠道同一事件 ID 的已知原文重放直接返回首次保存的 HTTP 状态与响应体，不再检查时间窗、不重复状态迁移、不重复写审计；新事件才要求时间戳在 300 秒内。
+- 回调先验签再读写业务数据。签名使用常量时间比较；原文哈希覆盖实际收到的原始字节；同一渠道同一事件 ID 的已知原文重放返回首次保存的 HTTP 状态与业务结果（`duplicate` 标志置为 `true`，其余字段与首次响应一致），不再检查时间窗、不重复状态迁移、不重复写审计；新事件才要求时间戳在 300 秒内。
 - 所有写动作在同一事务中修改业务记录并追加审计；业务回滚时回调事件记录和审计一起回滚。
 - 导出只对 `SUPERVISOR` 开放；CSV 对引号、逗号、换行和 Excel 公式前缀做防护，并输出 UTF-8 BOM。
 - 所有新增/修改代码注释使用中文。
@@ -81,7 +81,7 @@
 
 - `POST /api/lots/{id}/bonds`（供应商）：只能在本标段投标期内、要求担保金额 > 0 且尚无担保时申请；金额只取标段要求，客户端不能指定金额。申请在同一事务里写入 `finance_bond(PENDING)`、`finance_order(ACTIVATE, PENDING)`、审计。
 - `POST /api/finance/callbacks/{channel}`（公开，由签名认证）：渠道为 `PAY` 或 `BANK`。头：`X-Finance-Event-Id`、`X-Finance-Timestamp`（Unix 秒）、`X-Finance-Signature`（小写 hex）；签名原文为 `timestamp + "\n" + channel + "\n" + eventId + "\n" + rawBody`。正文：`{eventType:"ORDER_SUCCEEDED"|"ORDER_FAILED", orderNo, amountCents, externalTradeNo, occurredAt, failureReason?}`。
-- 回调处理顺序固定为：验签（失败 401）→ 按 `(channel,event_id)` 查事件：已存在且原文哈希一致则直接返回保存的原始状态码/响应体，不再检查时间戳；哈希不同 409；不存在则检查 `TimeSource` 与时间戳相差不超过 300 秒（失败 400）→ 事务内锁定并处理订单，保存事件结果、HTTP 状态码、响应体 JSON 后返回。验签通过的新事件遇到订单不存在/金额不符/状态冲突时也必须落一条确定结果并保存固定响应，不能回滚到“没有事件记录”。
+- 回调处理顺序固定为：验签（失败 401）→ 按 `(channel,event_id)` 查事件：已存在且原文哈希一致则返回保存的原始状态码/业务结果（`duplicate=true`，不再检查时间戳）；哈希不同 409；不存在则检查 `TimeSource` 与时间戳相差不超过 300 秒（失败 400）→ 事务内锁定并处理订单，保存事件结果、HTTP 状态码、响应体 JSON 后返回。验签通过的新事件遇到订单不存在/金额不符/状态冲突时也必须落一条确定结果并保存固定响应，不能回滚到“没有事件记录”。回调 URL 渠道必须等于订单渠道，否则保存 `REJECTED` 并返回 400。
 - 金额必须等于订单金额，否则事件结果 `REJECTED`、HTTP 400。订单已终态或事件类型与已生效迁移不一致时保存 `IGNORED`、HTTP 200，并在响应中返回当前状态，避免渠道无限重试；只有真正迁移才写业务审计。
 - 激活成功：订单 `PENDING→SUCCEEDED`，担保 `PENDING→ACTIVE`；激活失败：订单 `PENDING→FAILED`，担保 `PENDING→FAILED`。
 - 结算终局规则：
@@ -151,6 +151,8 @@
 - `finance_order`：订单号唯一、担保、用途、渠道、金额、状态、外部流水号、完成时间、失败原因；生成列 `pending_guard = CASE WHEN status = 'PENDING' THEN 1 ELSE NULL END`，`UNIQUE(bond_id, pending_guard)` 保证每担保至多一个待处理结算单。
 - `finance_callback`：`UNIQUE(channel,event_id)`、原文哈希、事件类型、订单号、结果 `APPLIED|IGNORED|REJECTED`、首次响应状态码与响应体、处理时间。
 - `reconciliation_batch`：渠道、对账时点、创建人、计数汇总、明细 JSON。
+
+加固迁移 `V003__phase2_hardening.sql`：将 `finance_callback.event_id` 改为 `utf8mb4_bin` 排序规则，避免大小写不敏感或尾空格规则把不同事件 ID 误合并；回调服务同时校验 `event_id` 为 1–100 位受限 ASCII，并先校验正文各字段列宽。
 
 ## 6. 权限与错误码约定
 

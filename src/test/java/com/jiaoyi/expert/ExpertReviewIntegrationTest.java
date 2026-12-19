@@ -47,6 +47,9 @@ class ExpertReviewIntegrationTest extends IntegrationTestBase {
 
         configureValidPanel(lotId);
         postAs("/api/lots/" + lotId + "/publish", "buyer").andExpect(status().isOk());
+        JsonNode supplierView = detail("supplier_a", lotId);
+        assertThat(supplierView.path("lot").path("expertScorerIds")).isEmpty();
+        assertThat(supplierView.path("lot").path("expertReviewerUserId").isNull()).isTrue();
         putJson("/api/lots/" + lotId + "/expert-panel",
                 Map.of("scorerUserIds", List.of(expert1Id, expert2Id, expert3Id), "reviewerUserId", reviewerId),
                 "buyer").andExpect(status().isConflict());
@@ -135,6 +138,10 @@ class ExpertReviewIntegrationTest extends IntegrationTestBase {
         JsonNode ready = expertView("expert_reviewer", lotId, null);
         assertThat(ready.path("reviewStatus").asText()).isEqualTo("READY");
         assertThat(ready.path("allScores")).hasSize(6);
+        JsonNode purchaserProgress = expertView("buyer", lotId, null);
+        assertThat(purchaserProgress.path("myAssignmentRole").asText()).isEqualTo("PURCHASER");
+        assertThat(purchaserProgress.path("allScores").isNull()).isTrue();
+        assertThat(purchaserProgress.path("myScores")).isEmpty();
 
         JsonNode returned = json(postJson("/api/lots/" + lotId + "/expert-review/1/return",
                 Map.of("reason", "请重新核对技术偏离"), "expert_reviewer").andExpect(status().isOk()));
@@ -202,6 +209,25 @@ class ExpertReviewIntegrationTest extends IntegrationTestBase {
             }
         }
         assertThat(submittedSeen).isTrue();
+    }
+
+    @Test
+    void expertRuleWithNoValidBidWritesInvalidResultsAndFails() throws Exception {
+        long lotId = createExpertLot();
+        submitEnvelope("supplier_a", lotId, "expert-invalid-only", envelopeFor(1200000))
+                .andExpect(status().isOk());
+        clock.set(T0.plusSeconds(3601));
+        worker.runDueWork();
+
+        JsonNode failed = detail("supplier_a", lotId);
+        assertThat(failed.path("lot").path("status").asText()).isEqualTo("FAILED");
+        assertThat(failed.path("openingResults")).hasSize(1);
+        assertThat(failed.path("evaluationResults")).hasSize(1);
+        assertThat(failed.path("evaluationResults").get(0).path("outcome").asText()).isEqualTo("INVALID");
+        assertThat(failed.path("evaluationResults").get(0).path("reason").asText()).contains("最高限价");
+        assertThat(failed.path("myBid").path("status").asText()).isEqualTo("INVALID");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM expert_review WHERE lot_id = ?", Integer.class, lotId))
+                .isZero();
     }
 
     private long createExpertDraft() throws Exception {
