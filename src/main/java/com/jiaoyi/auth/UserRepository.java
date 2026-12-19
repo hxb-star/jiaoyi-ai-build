@@ -1,6 +1,7 @@
 package com.jiaoyi.auth;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.stereotype.Repository;
@@ -26,6 +27,15 @@ public class UserRepository {
 
     public Optional<UserAccount> findById(long id) {
         return Optional.ofNullable(users.selectById(id)).map(UserRepository::toDomain);
+    }
+
+    /** 按角色查询启用账号，供采购人选择专家面板；按用户名稳定排序。 */
+    public List<UserAccount> findEnabledByRole(Role role) {
+        return users.selectList(new LambdaQueryWrapper<UserEntity>()
+                        .eq(UserEntity::getRole, role.name())
+                        .eq(UserEntity::getEnabled, true)
+                        .orderByAsc(UserEntity::getUsername))
+                .stream().map(UserRepository::toDomain).toList();
     }
 
     /** 新增账号并返回数据库生成的主键。 */

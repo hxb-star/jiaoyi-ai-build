@@ -24,6 +24,7 @@ import com.jiaoyi.evaluation.EvaluationRepository;
 import com.jiaoyi.evaluation.EvaluationResult;
 import com.jiaoyi.lot.LotRepository;
 import com.jiaoyi.lot.LotExtensionRepository;
+import com.jiaoyi.lot.LotExtension;
 import com.jiaoyi.lot.LotStatus;
 import com.jiaoyi.lot.TenderLot;
 import com.jiaoyi.objection.ObjectionRepository;
@@ -149,14 +150,18 @@ public class LotQueryService {
         Long visibleCandidateBidId = candidateVisible ? lot.candidateBidId() : null;
         Long visibleCandidateSupplierOrgId = candidateVisible ? lot.candidateSupplierOrgId() : null;
         Long visibleCandidatePriceCents = candidateVisible ? lot.candidatePriceCents() : null;
+        LotExtension extension = extensions.findByLot(lotId).orElse(null);
+        long bidBondCents = extension == null ? 0L : extension.bidBondCents();
+        List<Long> expertScorerIds = extension == null ? List.of() : extension.expertScorerIds();
+        Long expertReviewerUserId = extension == null ? null : extension.expertReviewerUserId();
         LotInfo lotInfo = new LotInfo(lot.id(), lot.projectId(), lot.lotNo(), lot.name(), lot.maxPriceCents(),
                 lot.bidDeadline(), lot.publicitySeconds(), lot.evaluationRule(), lot.status().name(),
                 lot.publishedAt(), lot.openedAt(), lot.evaluatedAt(), lot.publicityEndAt(),
                 lot.awardedAt(), lot.archivedAt(), visibleCandidateBidId, visibleCandidateSupplierOrgId,
                 visibleCandidatePriceCents, lot.awardedBidId(), lot.awardedSupplierOrgId(),
                 lot.awardPriceCents(), lot.failureReason(), lot.createdAt(), lot.updatedAt(),
-                ProjectAccess.canManage(me, project), biddingOpen, awardable, extensions.bidBondCents(lotId),
-                blockingCaseCount);
+                ProjectAccess.canManage(me, project), biddingOpen, awardable, bidBondCents,
+                blockingCaseCount, expertScorerIds, expertReviewerUserId);
 
         List<OpeningResultView> openingViews = new ArrayList<>();
         if (lot.status().hasOpeningDisclosure()) {

@@ -10,9 +10,12 @@ import org.springframework.stereotype.Service;
 import com.jiaoyi.common.TimeSource;
 import com.jiaoyi.evaluation.EvaluationService;
 import com.jiaoyi.evaluation.EvaluationSummary;
+import com.jiaoyi.evaluation.EvaluationRules;
+import com.jiaoyi.expert.ExpertReviewService;
 import com.jiaoyi.finance.FinanceSettlementService;
 import com.jiaoyi.lot.LotRepository;
 import com.jiaoyi.lot.LotStatus;
+import com.jiaoyi.lot.TenderLot;
 import com.jiaoyi.opening.OpeningService;
 import com.jiaoyi.opening.OpeningSummary;
 
@@ -31,16 +34,19 @@ public class LifecycleWorker {
     private final EvaluationService evaluationService;
     private final PublicityService publicityService;
     private final FinanceSettlementService financeSettlement;
+    private final ExpertReviewService expertReviewService;
     private final TimeSource timeSource;
 
     public LifecycleWorker(LotRepository lots, OpeningService openingService,
                            EvaluationService evaluationService, PublicityService publicityService,
-                           FinanceSettlementService financeSettlement, TimeSource timeSource) {
+                           FinanceSettlementService financeSettlement,
+                           ExpertReviewService expertReviewService, TimeSource timeSource) {
         this.lots = lots;
         this.openingService = openingService;
         this.evaluationService = evaluationService;
         this.publicityService = publicityService;
         this.financeSettlement = financeSettlement;
+        this.expertReviewService = expertReviewService;
         this.timeSource = timeSource;
     }
 
@@ -49,6 +55,7 @@ public class LifecycleWorker {
         int opened = 0;
         int evaluated = 0;
         int publicityStarted = 0;
+        int expertReviewStarted = 0;
         int failed = 0;
 
         List<Long> due = lots.findIdsByStatusAndDeadlineAtOrBefore(LotStatus.PUBLISHED, now);
@@ -65,13 +72,20 @@ public class LifecycleWorker {
         }
         for (Long lotId : lots.findIdsByStatus(LotStatus.OPENED)) {
             try {
-                EvaluationSummary result = evaluationService.evaluateLot(lotId);
-                if (result.transitioned()) {
-                    evaluated++;
+                TenderLot pending = lots.findById(lotId).orElse(null);
+                if (pending != null && EvaluationRules.EXPERT_SCORE_V1.equals(pending.evaluationRule())) {
+                    if (expertReviewService.startReview(lotId)) {
+                        expertReviewStarted++;
+                    }
+                } else {
+                    EvaluationSummary result = evaluationService.evaluateLot(lotId);
+                    if (result.transitioned()) {
+                        evaluated++;
+                    }
                 }
             } catch (Exception e) {
                 failed++;
-                log.error("自动评审失败，保留 OPENED 等待重试: lotId={}", lotId, e);
+                log.error("自动评审或专家建卷失败，保留 OPENED 等待重试: lotId={}", lotId, e);
             }
         }
         for (Long lotId : lots.findIdsByStatus(LotStatus.EVALUATED)) {
@@ -91,9 +105,14 @@ public class LifecycleWorker {
             failed++;
             log.error("担保结算补偿失败，将在下一轮重试", e);
         }
-        return new TickSummary(opened, evaluated, publicityStarted, failed);
+        return new TickSummary(opened, evaluated, publicityStarted, expertReviewStarted, failed);
     }
 
-    public record TickSummary(int opened, int evaluated, int publicityStarted, int failed) {
+    public record TickSummary(int opened, int evaluated, int publicityStarted,
+                              int expertReviewStarted, int failed) {
+        /** 兼容第一阶段只关心开标/自动评审/公示/失败的测试与调用方。 */
+        public TickSummary(int opened, int evaluated, int publicityStarted, int failed) {
+            this(opened, evaluated, publicityStarted, 0, failed);
+        }
     }
 }

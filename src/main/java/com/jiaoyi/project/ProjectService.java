@@ -4,7 +4,9 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -17,10 +19,13 @@ import com.jiaoyi.audit.Actor;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.auth.CurrentUser;
 import com.jiaoyi.auth.Role;
+import com.jiaoyi.auth.UserAccount;
+import com.jiaoyi.auth.UserRepository;
 import com.jiaoyi.common.ApiException;
 import com.jiaoyi.common.TimeSource;
 import com.jiaoyi.evaluation.EvaluationRules;
 import com.jiaoyi.evaluation.LowestPriceEvaluator;
+import com.jiaoyi.lot.LotExtension;
 import com.jiaoyi.lot.LotExtensionRepository;
 import com.jiaoyi.lot.LotRepository;
 import com.jiaoyi.lot.LotStatus;
@@ -39,16 +44,18 @@ public class ProjectService {
     private final ProjectRepository projects;
     private final LotRepository lots;
     private final LotExtensionRepository extensions;
+    private final UserRepository users;
     private final AuditService audit;
     private final TimeSource timeSource;
     private final String regionCode;
 
     public ProjectService(ProjectRepository projects, LotRepository lots, LotExtensionRepository extensions,
-                          AuditService audit,
+                          UserRepository users, AuditService audit,
                           TimeSource timeSource, @Value("${app.region-code}") String regionCode) {
         this.projects = projects;
         this.lots = lots;
         this.extensions = extensions;
+        this.users = users;
         this.audit = audit;
         this.timeSource = timeSource;
         this.regionCode = regionCode;
@@ -127,6 +134,10 @@ public class ProjectService {
         if (!lot.bidDeadline().isAfter(now)) {
             throw ApiException.conflict("DEADLINE_NOT_IN_FUTURE", "投标截止时间必须晚于当前时间，不能发布");
         }
+        if (EvaluationRules.EXPERT_SCORE_V1.equals(lot.evaluationRule()) && !expertPanelReady(lotId)) {
+            throw ApiException.conflict("EXPERT_PANEL_REQUIRED",
+                    "专家评审标段发布前必须配置 3 名启用评分专家和 1 名启用复核专家");
+        }
         if (lots.markPublished(lotId, now) != 1) {
             throw ApiException.conflict("CONCURRENT_STATE_CHANGE", "标段状态已变化，请刷新后重试");
         }
@@ -175,6 +186,31 @@ public class ProjectService {
         }
         return new ValidDraft(name, description, command.maxPriceCents(), command.bidDeadline(),
                 command.publicitySeconds(), evaluationRule, bidBondCents);
+    }
+
+    /** 发布时再次核验专家面板，防止草稿配置后账号被停用或角色变化。 */
+    private boolean expertPanelReady(long lotId) {
+        LotExtension panel = extensions.findByLot(lotId).orElse(null);
+        if (panel == null || panel.expertReviewerUserId() == null
+                || panel.expertScorerIds().size() != EvaluationRules.EXPERT_SCORER_COUNT
+                || new HashSet<>(panel.expertScorerIds()).size() != EvaluationRules.EXPERT_SCORER_COUNT
+                || panel.expertScorerIds().contains(panel.expertReviewerUserId())) {
+            return false;
+        }
+        if (!isEnabledExpert(panel.expertReviewerUserId())) {
+            return false;
+        }
+        for (Long scorerId : panel.expertScorerIds()) {
+            if (!isEnabledExpert(scorerId)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean isEnabledExpert(Long userId) {
+        UserAccount account = userId == null ? null : users.findById(userId).orElse(null);
+        return account != null && account.role() == Role.EXPERT && account.enabled();
     }
 
     private record ValidDraft(String name, String description, long maxPriceCents, Instant bidDeadline,

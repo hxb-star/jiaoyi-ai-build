@@ -129,6 +129,38 @@ public class LotRepository {
                 .set(TenderLotEntity::getUpdatedAt, now));
     }
 
+    /** 开标后进入专家评审：只允许从 OPENED 条件迁移。 */
+    public int markExpertReview(long id, Instant now) {
+        return lots.update(null, statusUpdate(id, LotStatus.OPENED)
+                .set(TenderLotEntity::getStatus, LotStatus.EXPERT_REVIEW.name())
+                .set(TenderLotEntity::getUpdatedAt, now));
+    }
+
+    /** 专家复核确认后写入评审结果与中标候选人：只允许从 EXPERT_REVIEW 条件迁移。 */
+    public int markEvaluatedFromExpert(long id, Instant now, long candidateBidId,
+                                       long candidateSupplierOrgId, long candidatePriceCents) {
+        return lots.update(null, statusUpdate(id, LotStatus.EXPERT_REVIEW)
+                .set(TenderLotEntity::getStatus, LotStatus.EVALUATED.name())
+                .set(TenderLotEntity::getEvaluatedAt, now)
+                .set(TenderLotEntity::getCandidateBidId, candidateBidId)
+                .set(TenderLotEntity::getCandidateSupplierOrgId, candidateSupplierOrgId)
+                .set(TenderLotEntity::getCandidatePriceCents, candidatePriceCents)
+                .set(TenderLotEntity::getFailureReason, null)
+                .set(TenderLotEntity::getUpdatedAt, now));
+    }
+
+    /** 专家评审阶段无有效投标时流标：只允许从 EXPERT_REVIEW 条件迁移。 */
+    public int markFailedFromExpert(long id, Instant now, String reason) {
+        return lots.update(null, statusUpdate(id, LotStatus.EXPERT_REVIEW)
+                .set(TenderLotEntity::getStatus, LotStatus.FAILED.name())
+                .set(TenderLotEntity::getEvaluatedAt, now)
+                .set(TenderLotEntity::getFailureReason, reason)
+                .set(TenderLotEntity::getCandidateBidId, null)
+                .set(TenderLotEntity::getCandidateSupplierOrgId, null)
+                .set(TenderLotEntity::getCandidatePriceCents, null)
+                .set(TenderLotEntity::getUpdatedAt, now));
+    }
+
     /** 公示期出现成立的异议/投诉后终止采购：只允许 PUBLICITY→FAILED。 */
     public int markTerminatedFromPublicity(long id, Instant now, String reason) {
         return lots.update(null, statusUpdate(id, LotStatus.PUBLICITY)

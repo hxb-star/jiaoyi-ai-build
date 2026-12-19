@@ -58,7 +58,7 @@ public final class ApiDtos {
             Long awardedBidId, Long awardedSupplierOrgId, Long awardPriceCents,
             String failureReason, Instant createdAt, Instant updatedAt,
             boolean manage, boolean biddingOpen, boolean awardable, long bidBondCents,
-            int blockingCaseCount) {
+            int blockingCaseCount, List<Long> expertScorerIds, Long expertReviewerUserId) {
     }
 
     public record OpeningResultView(
