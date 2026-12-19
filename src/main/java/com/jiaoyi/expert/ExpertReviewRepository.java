@@ -61,6 +61,12 @@ public class ExpertReviewRepository {
                 .stream().map(ExpertReviewRepository::toDomain).toList();
     }
 
+    public long countByStatus(ExpertReviewStatus status) {
+        Long count = reviews.selectCount(new LambdaQueryWrapper<ExpertReviewEntity>()
+                .eq(ExpertReviewEntity::getStatus, status.name()));
+        return count == null ? 0L : count;
+    }
+
     public int markReady(long id, Instant now) {
         return reviews.update(null, new LambdaUpdateWrapper<ExpertReviewEntity>()
                 .eq(ExpertReviewEntity::getId, id)

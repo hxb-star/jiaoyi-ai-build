@@ -2,7 +2,9 @@ package com.jiaoyi.archive;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.springframework.stereotype.Service;
@@ -12,15 +14,22 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jiaoyi.audit.Actor;
 import com.jiaoyi.audit.AuditService;
+import com.jiaoyi.announcement.AnnouncementRepository;
 import com.jiaoyi.auth.CurrentUser;
 import com.jiaoyi.common.ApiException;
 import com.jiaoyi.common.Hashes;
 import com.jiaoyi.common.TimeSource;
 import com.jiaoyi.evaluation.EvaluationRepository;
+import com.jiaoyi.expert.ExpertReviewRepository;
+import com.jiaoyi.expert.ExpertScoreRepository;
+import com.jiaoyi.finance.Bond;
+import com.jiaoyi.finance.FinanceOrder;
+import com.jiaoyi.finance.FinanceRepository;
 import com.jiaoyi.finance.FinanceSettlementService;
 import com.jiaoyi.lot.LotRepository;
 import com.jiaoyi.lot.LotStatus;
 import com.jiaoyi.lot.TenderLot;
+import com.jiaoyi.objection.ObjectionRepository;
 import com.jiaoyi.opening.OpeningRepository;
 import com.jiaoyi.project.ProjectAccess;
 import com.jiaoyi.project.ProjectRepository;
@@ -40,13 +49,20 @@ public class ArchiveService {
     private final ArchiveRepository archives;
     private final AuditService audit;
     private final FinanceSettlementService financeSettlement;
+    private final FinanceRepository finance;
+    private final AnnouncementRepository announcements;
+    private final ObjectionRepository objections;
+    private final ExpertReviewRepository expertReviews;
+    private final ExpertScoreRepository expertScores;
     private final TimeSource timeSource;
     private final ObjectMapper objectMapper;
 
     public ArchiveService(LotRepository lots, ProjectRepository projects, OpeningRepository openings,
                           EvaluationRepository evaluations, ArchiveRepository archives, AuditService audit,
-                          FinanceSettlementService financeSettlement, TimeSource timeSource,
-                          ObjectMapper objectMapper) {
+                          FinanceSettlementService financeSettlement, FinanceRepository finance,
+                          AnnouncementRepository announcements, ObjectionRepository objections,
+                          ExpertReviewRepository expertReviews, ExpertScoreRepository expertScores,
+                          TimeSource timeSource, ObjectMapper objectMapper) {
         this.lots = lots;
         this.projects = projects;
         this.openings = openings;
@@ -54,6 +70,11 @@ public class ArchiveService {
         this.archives = archives;
         this.audit = audit;
         this.financeSettlement = financeSettlement;
+        this.finance = finance;
+        this.announcements = announcements;
+        this.objections = objections;
+        this.expertReviews = expertReviews;
+        this.expertScores = expertScores;
         this.timeSource = timeSource;
         this.objectMapper = objectMapper;
     }
@@ -80,14 +101,25 @@ public class ArchiveService {
         // 因此，快照中的审计链头正是 LOT_ARCHIVED 事件的直接前驱，
         // 中间不会穿插其他标段的事件。
         String auditHeadBeforeArchive = audit.lockHeadForCurrentTransaction();
+        List<Bond> bonds = finance.findBondsByLot(lotId);
+        List<FinanceOrder> orders = new ArrayList<>();
+        for (Bond bond : bonds) {
+            orders.addAll(finance.findOrdersByBond(bond.id()));
+        }
         Map<String, Object> snapshot = new LinkedHashMap<>();
-        snapshot.put("schemaVersion", "1");
+        snapshot.put("schemaVersion", "2");
         snapshot.put("generatedAt", now.toString());
         snapshot.put("regionCode", project.regionCode());
         snapshot.put("project", project);
         snapshot.put("lot", lot);
         snapshot.put("openingRecords", openings.findByLot(lotId));
         snapshot.put("evaluationResults", evaluations.findByLot(lotId));
+        snapshot.put("announcements", announcements.findByLot(lotId));
+        snapshot.put("financeBonds", bonds);
+        snapshot.put("financeOrders", orders);
+        snapshot.put("objectionCases", objections.findByLot(lotId));
+        snapshot.put("expertReviews", expertReviews.findByLot(lotId));
+        snapshot.put("expertScores", expertScores.findByLot(lotId));
         snapshot.put("auditHeadHashBeforeArchive", auditHeadBeforeArchive);
 
         String snapshotJson;
