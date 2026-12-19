@@ -145,6 +145,7 @@ public class LotController {
 
     private static ProjectDraftCommand command(ProjectDraftRequest request) {
         return new ProjectDraftCommand(request.name(), request.description(), request.maxPriceCents(),
-                request.bidDeadline(), request.publicitySeconds());
+                request.bidDeadline(), request.publicitySeconds(), request.evaluationRule(),
+                request.bidBondCents());
     }
 }

@@ -32,7 +32,9 @@ class DemoDataInitializerIntegrationTest {
     @Test
     void initializesDemoAccountsIdempotently() {
         // 清空其他测试留下的数据，确保真正走“首次创建”分支而不是命中已有账号。
-        for (String table : List.of("archive_record", "evaluation_result", "bid_opening", "bid_revision", "bid",
+        for (String table : List.of("finance_callback", "reconciliation_batch", "finance_order", "finance_bond",
+                "expert_score", "expert_review", "announcement", "objection_case", "lot_extension",
+                "archive_record", "evaluation_result", "bid_opening", "bid_revision", "bid",
                 "tender_lot", "tender_project", "sys_user", "organization", "audit_log")) {
             jdbc.execute("DELETE FROM " + table);
         }
@@ -41,23 +43,26 @@ class DemoDataInitializerIntegrationTest {
 
         initializer.run(null);
 
-        for (String username : new String[] {"buyer", "supplier_a", "supplier_b", "supplier_c", "supervisor"}) {
+        for (String username : new String[] {"buyer", "supplier_a", "supplier_b", "supplier_c", "supervisor",
+                "expert1", "expert2", "expert3", "expert_reviewer"}) {
             assertThat(users.findByUsername(username)).isPresent();
         }
         for (String creditCode : new String[] {"DEMO-BUYER-0001", "DEMO-SUPPLIER-A", "DEMO-SUPPLIER-B",
-                "DEMO-SUPPLIER-C", "DEMO-SUPERVISOR-0001"}) {
+                "DEMO-SUPPLIER-C", "DEMO-SUPERVISOR-0001", "DEMO-EXPERT-0001"}) {
             assertThat(organizations.findByCreditCode(creditCode)).isPresent();
         }
-        assertThat(count("sys_user")).isEqualTo(5);
-        assertThat(count("organization")).isEqualTo(5);
+        assertThat(count("sys_user")).isEqualTo(9);
+        assertThat(count("organization")).isEqualTo(6);
         UserAccount buyer = users.findByUsername("buyer").orElseThrow();
         assertThat(buyer.role()).isEqualTo(Role.PURCHASER);
+        assertThat(users.findByUsername("expert1").orElseThrow().role()).isEqualTo(Role.EXPERT);
+        assertThat(users.findByUsername("expert_reviewer").orElseThrow().role()).isEqualTo(Role.EXPERT);
         assertThat(passwordEncoder.matches("Buyer@12345", buyer.passwordHash())).isTrue();
 
         initializer.run(null);
 
-        assertThat(count("sys_user")).isEqualTo(5);
-        assertThat(count("organization")).isEqualTo(5);
+        assertThat(count("sys_user")).isEqualTo(9);
+        assertThat(count("organization")).isEqualTo(6);
     }
 
     private long count(String table) {

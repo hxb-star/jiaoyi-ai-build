@@ -37,7 +37,11 @@ public final class ApiDtos {
             @NotNull(message = "公示期不能为空")
             @Min(value = 1, message = "公示期至少 1 秒")
             @Max(value = 31536000, message = "公示期不能超过 365 天")
-            Long publicitySeconds) {
+            Long publicitySeconds,
+            @Size(max = 40, message = "评审规则代码不能超过 40 个字符")
+            String evaluationRule,
+            @Min(value = 0, message = "投标担保金额不能为负数")
+            Long bidBondCents) {
     }
 
     public record ProjectInfo(
@@ -53,7 +57,8 @@ public final class ApiDtos {
             Long candidateBidId, Long candidateSupplierOrgId, Long candidatePriceCents,
             Long awardedBidId, Long awardedSupplierOrgId, Long awardPriceCents,
             String failureReason, Instant createdAt, Instant updatedAt,
-            boolean manage, boolean biddingOpen, boolean awardable) {
+            boolean manage, boolean biddingOpen, boolean awardable, long bidBondCents,
+            int blockingCaseCount, List<Long> expertScorerIds, Long expertReviewerUserId) {
     }
 
     public record OpeningResultView(

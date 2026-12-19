@@ -61,11 +61,18 @@ public abstract class IntegrationTestBase {
     protected long supplierBId;
     protected long supplierCId;
     protected long supervisorId;
+    protected long expertOrgId;
+    protected long expert1Id;
+    protected long expert2Id;
+    protected long expert3Id;
+    protected long reviewerId;
 
     @BeforeEach
     protected void resetState() {
         clock.set(T0);
-        for (String table : List.of("archive_record", "evaluation_result", "bid_opening", "bid_revision", "bid",
+        for (String table : List.of("finance_callback", "reconciliation_batch", "finance_order", "finance_bond",
+                "expert_score", "expert_review", "announcement", "objection_case", "lot_extension",
+                "archive_record", "evaluation_result", "bid_opening", "bid_revision", "bid",
                 "tender_lot", "tender_project", "sys_user", "organization", "audit_log")) {
             jdbc.execute("DELETE FROM " + table);
         }
@@ -76,6 +83,7 @@ public abstract class IntegrationTestBase {
         supplierBOrgId = insertOrg("乙供应商有限公司", "SUPPLIER", "TEST-SUPPLIER-B");
         supplierCOrgId = insertOrg("丙供应商有限公司", "SUPPLIER", "TEST-SUPPLIER-C");
         supervisorOrgId = insertOrg("示例监管单位", "REGULATOR", "TEST-SUPERVISOR");
+        expertOrgId = insertOrg("示例评审专家库", "EXPERT", "TEST-EXPERT");
 
         String hash = passwordEncoder.encode(PASSWORD);
         buyerId = insertUser("buyer", hash, "采购人经办", "PURCHASER", buyerOrgId);
@@ -83,6 +91,10 @@ public abstract class IntegrationTestBase {
         supplierBId = insertUser("supplier_b", hash, "乙供应商经办", "SUPPLIER", supplierBOrgId);
         supplierCId = insertUser("supplier_c", hash, "丙供应商经办", "SUPPLIER", supplierCOrgId);
         supervisorId = insertUser("supervisor", hash, "监管人员", "SUPERVISOR", supervisorOrgId);
+        expert1Id = insertUser("expert1", hash, "评分专家一", "EXPERT", expertOrgId);
+        expert2Id = insertUser("expert2", hash, "评分专家二", "EXPERT", expertOrgId);
+        expert3Id = insertUser("expert3", hash, "评分专家三", "EXPERT", expertOrgId);
+        reviewerId = insertUser("expert_reviewer", hash, "复核专家", "EXPERT", expertOrgId);
     }
 
     protected long createPublishedLot(String name, long ceilingCents, Instant deadline, long publicitySeconds)

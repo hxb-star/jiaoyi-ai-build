@@ -48,6 +48,16 @@ public class AuditService {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void append(long lotId, Actor actor, String action, Map<String, Object> details) {
+        appendEntity(ENTITY_LOT, lotId, actor, action, details);
+    }
+
+    /**
+     * 向全局审计链追加任意实体类型的事件。资金对账批次等非标段实体复用同一条链，
+     * 保持 seq 连续、哈希算法不变；标段事件仍由 {@link #append(long, Actor, String, Map)} 写入。
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void appendEntity(String entityType, long entityId, Actor actor, String action,
+                             Map<String, Object> details) {
         AuditRepository.ChainHead head = repository.lockHead();
         long seq = head.lastSeq() + 1;
         Instant occurredAt = timeSource.now().truncatedTo(ChronoUnit.MILLIS);
@@ -58,9 +68,9 @@ public class AuditService {
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("无法序列化审计详情", e);
         }
-        String entryHash = hash(seq, occurredAt, actorId, actor.username(), action, ENTITY_LOT, lotId,
+        String entryHash = hash(seq, occurredAt, actorId, actor.username(), action, entityType, entityId,
                 detailsJson, head.lastHash());
-        repository.insert(seq, occurredAt, actor.id(), actor.username(), action, ENTITY_LOT, lotId,
+        repository.insert(seq, occurredAt, actor.id(), actor.username(), action, entityType, entityId,
                 detailsJson, head.lastHash(), entryHash);
         repository.updateHead(seq, entryHash);
     }

@@ -328,7 +328,8 @@ class TenderingFlowIntegrationTest extends IntegrationTestBase {
                 "PROJECT_CREATED", "DRAFT_UPDATED", "LOT_PUBLISHED",
                 "BID_SEALED", "BID_SEALED", "BID_SEALED", "BID_SEALED",
                 "LOT_OPENED", "BID_OPENED", "BID_OPENED", "BID_OPENED",
-                "LOT_EVALUATED", "CANDIDATE_PUBLICITY_STARTED", "LOT_AWARDED", "LOT_ARCHIVED");
+                "LOT_EVALUATED", "CANDIDATE_PUBLICITY_STARTED", "ANNOUNCEMENT_PUBLISHED",
+                "LOT_AWARDED", "ANNOUNCEMENT_PUBLISHED", "LOT_ARCHIVED");
         // 得益于链头锁，快照中固定的审计链头正是归档事件的直接前驱。
         JsonNode archiveEvent = auditEntries.get(auditEntries.size() - 1);
         assertThat(archiveEvent.path("action").asText()).isEqualTo("LOT_ARCHIVED");

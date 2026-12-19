@@ -23,8 +23,11 @@ import com.jiaoyi.common.TimeSource;
 import com.jiaoyi.evaluation.EvaluationRepository;
 import com.jiaoyi.evaluation.EvaluationResult;
 import com.jiaoyi.lot.LotRepository;
+import com.jiaoyi.lot.LotExtensionRepository;
+import com.jiaoyi.lot.LotExtension;
 import com.jiaoyi.lot.LotStatus;
 import com.jiaoyi.lot.TenderLot;
+import com.jiaoyi.objection.ObjectionRepository;
 import com.jiaoyi.opening.OpeningRecord;
 import com.jiaoyi.opening.OpeningRepository;
 import com.jiaoyi.organization.OrganizationRepository;
@@ -58,12 +61,15 @@ public class LotQueryService {
     private final BidRepository bids;
     private final OpeningRepository openings;
     private final EvaluationRepository evaluations;
+    private final LotExtensionRepository extensions;
+    private final ObjectionRepository objections;
     private final ArchiveRepository archives;
     private final AuditService audit;
     private final TimeSource timeSource;
 
     public LotQueryService(LotRepository lots, ProjectRepository projects, OrganizationRepository organizations,
                            BidRepository bids, OpeningRepository openings, EvaluationRepository evaluations,
+                           LotExtensionRepository extensions, ObjectionRepository objections,
                            ArchiveRepository archives, AuditService audit, TimeSource timeSource) {
         this.lots = lots;
         this.projects = projects;
@@ -71,6 +77,8 @@ public class LotQueryService {
         this.bids = bids;
         this.openings = openings;
         this.evaluations = evaluations;
+        this.extensions = extensions;
+        this.objections = objections;
         this.archives = archives;
         this.audit = audit;
         this.timeSource = timeSource;
@@ -131,8 +139,10 @@ public class LotQueryService {
                 && serverNow.isBefore(lot.bidDeadline());
         // UI 按钮以服务端判定为准。浏览器时钟偏差
         // 绝不能决定定标按钮的启用或禁用；定标接口会在行锁下再次校验。
+        int blockingCaseCount = (int) objections.countBlocking(lotId);
         boolean awardable = lot.status() == LotStatus.PUBLICITY
-                && lot.publicityEndAt() != null && !serverNow.isBefore(lot.publicityEndAt());
+                && lot.publicityEndAt() != null && !serverNow.isBefore(lot.publicityEndAt())
+                && blockingCaseCount == 0;
         // 候选人信息只有在公示状态提交后才会公开。
         // EVALUATED 是一个短暂的内部状态；在 CANDIDATE_PUBLICITY_STARTED
         // 实际发生之前，应隐藏候选人相关字段。
@@ -140,13 +150,22 @@ public class LotQueryService {
         Long visibleCandidateBidId = candidateVisible ? lot.candidateBidId() : null;
         Long visibleCandidateSupplierOrgId = candidateVisible ? lot.candidateSupplierOrgId() : null;
         Long visibleCandidatePriceCents = candidateVisible ? lot.candidatePriceCents() : null;
+        LotExtension extension = extensions.findByLot(lotId).orElse(null);
+        long bidBondCents = extension == null ? 0L : extension.bidBondCents();
+        boolean canViewExpertPanel = me.role() == Role.SUPERVISOR
+                || (me.role() == Role.PURCHASER && ProjectAccess.canManage(me, project));
+        List<Long> expertScorerIds = canViewExpertPanel && extension != null
+                ? extension.expertScorerIds() : List.of();
+        Long expertReviewerUserId = canViewExpertPanel && extension != null
+                ? extension.expertReviewerUserId() : null;
         LotInfo lotInfo = new LotInfo(lot.id(), lot.projectId(), lot.lotNo(), lot.name(), lot.maxPriceCents(),
                 lot.bidDeadline(), lot.publicitySeconds(), lot.evaluationRule(), lot.status().name(),
                 lot.publishedAt(), lot.openedAt(), lot.evaluatedAt(), lot.publicityEndAt(),
                 lot.awardedAt(), lot.archivedAt(), visibleCandidateBidId, visibleCandidateSupplierOrgId,
                 visibleCandidatePriceCents, lot.awardedBidId(), lot.awardedSupplierOrgId(),
                 lot.awardPriceCents(), lot.failureReason(), lot.createdAt(), lot.updatedAt(),
-                ProjectAccess.canManage(me, project), biddingOpen, awardable);
+                ProjectAccess.canManage(me, project), biddingOpen, awardable, bidBondCents,
+                blockingCaseCount, expertScorerIds, expertReviewerUserId);
 
         List<OpeningResultView> openingViews = new ArrayList<>();
         if (lot.status().hasOpeningDisclosure()) {
