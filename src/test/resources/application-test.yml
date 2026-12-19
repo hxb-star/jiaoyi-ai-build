@@ -11,7 +11,9 @@ spring:
     init:
       mode: always
       encoding: UTF-8
-      schema-locations: classpath:db/schema/V001__init.sql
+      schema-locations:
+        - classpath:db/schema/V001__init.sql
+        - classpath:db/schema/V002__phase2.sql
       continue-on-error: false
 
 app:

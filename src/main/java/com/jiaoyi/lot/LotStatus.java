@@ -13,6 +13,8 @@ public enum LotStatus {
     PUBLISHED,
     /** 已开标：截止后完成密封投标解密并生成开标记录，结果开始对外披露。 */
     OPENED,
+    /** 专家评审中：开标结果已披露，但专家评分与复核尚未确认，评审结果与候选人不得公开。 */
+    EXPERT_REVIEW,
     /** 已评审：已完成评审并产生评审结果；有中标候选人则进入公示，否则流标为 FAILED。 */
     EVALUATED,
     /** 公示中：中标候选人处于公示期，公示结束且期满后进入定标。 */
@@ -25,7 +27,7 @@ public enum LotStatus {
     FAILED;
 
     private static final Set<LotStatus> OPENING_DISCLOSED =
-            EnumSet.of(OPENED, EVALUATED, PUBLICITY, AWARDED, ARCHIVED, FAILED);
+            EnumSet.of(OPENED, EXPERT_REVIEW, EVALUATED, PUBLICITY, AWARDED, ARCHIVED, FAILED);
     private static final Set<LotStatus> EVALUATION_DISCLOSED =
             EnumSet.of(EVALUATED, PUBLICITY, AWARDED, ARCHIVED, FAILED);
     private static final Set<LotStatus> AFTER_PUBLICITY =
@@ -42,9 +44,11 @@ public enum LotStatus {
         return switch (this) {
             case DRAFT -> next == PUBLISHED;
             case PUBLISHED -> next == OPENED;
-            case OPENED -> next == EVALUATED || next == FAILED;
+            case OPENED -> next == EVALUATED || next == FAILED || next == EXPERT_REVIEW;
+            case EXPERT_REVIEW -> next == EVALUATED || next == FAILED;
             case EVALUATED -> next == PUBLICITY;
-            case PUBLICITY -> next == AWARDED;
+            // 公示期出现“成立”的异议/投诉时，只允许终止采购进入流标，不能带病定标。
+            case PUBLICITY -> next == AWARDED || next == FAILED;
             case AWARDED, FAILED -> next == ARCHIVED;
             case ARCHIVED -> false;
         };

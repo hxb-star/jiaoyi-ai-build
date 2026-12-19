@@ -47,6 +47,7 @@ public class DemoDataInitializer implements ApplicationRunner {
         long supplierB = ensureOrg("乙供应商有限公司", "SUPPLIER", "DEMO-SUPPLIER-B", now);
         long supplierC = ensureOrg("丙供应商有限公司", "SUPPLIER", "DEMO-SUPPLIER-C", now);
         long supervisorOrg = ensureOrg("示例监管单位", "REGULATOR", "DEMO-SUPERVISOR-0001", now);
+        long expertOrg = ensureOrg("示例评审专家库", "EXPERT", "DEMO-EXPERT-0001", now);
 
         int created = 0;
         created += ensureUser("buyer", "Buyer@12345", "采购人经办", "PURCHASER", buyerOrg, now);
@@ -54,6 +55,10 @@ public class DemoDataInitializer implements ApplicationRunner {
         created += ensureUser("supplier_b", "Supplier@12345", "乙供应商经办", "SUPPLIER", supplierB, now);
         created += ensureUser("supplier_c", "Supplier@12345", "丙供应商经办", "SUPPLIER", supplierC, now);
         created += ensureUser("supervisor", "Supervisor@12345", "监管人员", "SUPERVISOR", supervisorOrg, now);
+        created += ensureUser("expert1", "Expert@12345", "评分专家一", "EXPERT", expertOrg, now);
+        created += ensureUser("expert2", "Expert@12345", "评分专家二", "EXPERT", expertOrg, now);
+        created += ensureUser("expert3", "Expert@12345", "评分专家三", "EXPERT", expertOrg, now);
+        created += ensureUser("expert_reviewer", "Expert@12345", "复核专家", "EXPERT", expertOrg, now);
         log.info("演示数据初始化完成：新增 {} 个演示账号（详见 README；生产请设置 JIAOYI_DEMO_ENABLED=false）", created);
     }
 

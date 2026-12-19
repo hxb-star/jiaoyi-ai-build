@@ -13,9 +13,13 @@ class LotStatusTest {
     void onlyLegalTransitionsAreAllowed() {
         assertThat(allowedFrom(LotStatus.DRAFT)).containsExactlyInAnyOrder(LotStatus.PUBLISHED);
         assertThat(allowedFrom(LotStatus.PUBLISHED)).containsExactlyInAnyOrder(LotStatus.OPENED);
-        assertThat(allowedFrom(LotStatus.OPENED)).containsExactlyInAnyOrder(LotStatus.EVALUATED, LotStatus.FAILED);
+        assertThat(allowedFrom(LotStatus.OPENED)).containsExactlyInAnyOrder(
+                LotStatus.EVALUATED, LotStatus.FAILED, LotStatus.EXPERT_REVIEW);
+        assertThat(allowedFrom(LotStatus.EXPERT_REVIEW)).containsExactlyInAnyOrder(
+                LotStatus.EVALUATED, LotStatus.FAILED);
         assertThat(allowedFrom(LotStatus.EVALUATED)).containsExactlyInAnyOrder(LotStatus.PUBLICITY);
-        assertThat(allowedFrom(LotStatus.PUBLICITY)).containsExactlyInAnyOrder(LotStatus.AWARDED);
+        assertThat(allowedFrom(LotStatus.PUBLICITY)).containsExactlyInAnyOrder(
+                LotStatus.AWARDED, LotStatus.FAILED);
         assertThat(allowedFrom(LotStatus.AWARDED)).containsExactlyInAnyOrder(LotStatus.ARCHIVED);
         assertThat(allowedFrom(LotStatus.FAILED)).containsExactlyInAnyOrder(LotStatus.ARCHIVED);
         assertThat(allowedFrom(LotStatus.ARCHIVED)).isEmpty();
@@ -38,6 +42,8 @@ class LotStatusTest {
         assertThat(LotStatus.PUBLISHED.hasOpeningDisclosure()).isFalse();
         assertThat(LotStatus.OPENED.hasOpeningDisclosure()).isTrue();
         assertThat(LotStatus.OPENED.hasEvaluationDisclosure()).isFalse();
+        assertThat(LotStatus.EXPERT_REVIEW.hasOpeningDisclosure()).isTrue();
+        assertThat(LotStatus.EXPERT_REVIEW.hasEvaluationDisclosure()).isFalse();
         assertThat(LotStatus.EVALUATED.hasEvaluationDisclosure()).isTrue();
         assertThat(LotStatus.EVALUATED.hasCandidateDisclosure()).isFalse();
         assertThat(LotStatus.PUBLICITY.hasCandidateDisclosure()).isTrue();
