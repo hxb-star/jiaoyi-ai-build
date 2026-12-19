@@ -17,6 +17,7 @@ import com.jiaoyi.common.ApiException;
 import com.jiaoyi.common.Hashes;
 import com.jiaoyi.common.TimeSource;
 import com.jiaoyi.evaluation.EvaluationRepository;
+import com.jiaoyi.finance.FinanceSettlementService;
 import com.jiaoyi.lot.LotRepository;
 import com.jiaoyi.lot.LotStatus;
 import com.jiaoyi.lot.TenderLot;
@@ -38,18 +39,21 @@ public class ArchiveService {
     private final EvaluationRepository evaluations;
     private final ArchiveRepository archives;
     private final AuditService audit;
+    private final FinanceSettlementService financeSettlement;
     private final TimeSource timeSource;
     private final ObjectMapper objectMapper;
 
     public ArchiveService(LotRepository lots, ProjectRepository projects, OpeningRepository openings,
                           EvaluationRepository evaluations, ArchiveRepository archives, AuditService audit,
-                          TimeSource timeSource, ObjectMapper objectMapper) {
+                          FinanceSettlementService financeSettlement, TimeSource timeSource,
+                          ObjectMapper objectMapper) {
         this.lots = lots;
         this.projects = projects;
         this.openings = openings;
         this.evaluations = evaluations;
         this.archives = archives;
         this.audit = audit;
+        this.financeSettlement = financeSettlement;
         this.timeSource = timeSource;
         this.objectMapper = objectMapper;
     }
@@ -70,6 +74,8 @@ public class ArchiveService {
         }
 
         Instant now = timeSource.now().truncatedTo(ChronoUnit.MILLIS);
+        // 归档快照生成前先补齐应退/应解除担保订单；这些订单的审计在锁定链头之前完成。
+        financeSettlement.requestArchiveSettlements(lotId, now, Actor.of(actor), actor.id());
         // 必须在生成快照之前锁定链头，并一直持有到本事务提交。
         // 因此，快照中的审计链头正是 LOT_ARCHIVED 事件的直接前驱，
         // 中间不会穿插其他标段的事件。

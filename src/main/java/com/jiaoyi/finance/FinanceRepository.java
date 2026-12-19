@@ -11,9 +11,11 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.jiaoyi.persistence.entity.FinanceBondEntity;
 import com.jiaoyi.persistence.entity.FinanceCallbackEntity;
 import com.jiaoyi.persistence.entity.FinanceOrderEntity;
+import com.jiaoyi.persistence.entity.ReconciliationBatchEntity;
 import com.jiaoyi.persistence.mapper.FinanceBondMapper;
 import com.jiaoyi.persistence.mapper.FinanceCallbackMapper;
 import com.jiaoyi.persistence.mapper.FinanceOrderMapper;
+import com.jiaoyi.persistence.mapper.ReconciliationBatchMapper;
 
 /** 担保、订单与回调事件的统一数据访问层；状态变更使用期望状态条件更新。 */
 @Repository
@@ -22,12 +24,15 @@ public class FinanceRepository {
     private final FinanceBondMapper bonds;
     private final FinanceOrderMapper orders;
     private final FinanceCallbackMapper callbacks;
+    private final ReconciliationBatchMapper reconciliationBatches;
 
     public FinanceRepository(FinanceBondMapper bonds, FinanceOrderMapper orders,
-                             FinanceCallbackMapper callbacks) {
+                             FinanceCallbackMapper callbacks,
+                             ReconciliationBatchMapper reconciliationBatches) {
         this.bonds = bonds;
         this.orders = orders;
         this.callbacks = callbacks;
+        this.reconciliationBatches = reconciliationBatches;
     }
 
     public long insertBond(String bondNo, long lotId, long supplierOrgId, BondType bondType,
@@ -212,6 +217,44 @@ public class FinanceRepository {
                                String outcome, int responseStatus, String responseBody, Instant now) {
         callbacks.finishEvent(channel, eventId, eventType, orderNo, outcome, responseStatus,
                 responseBody, now);
+    }
+
+    public long insertReconciliationBatch(String channel, Instant asOf, long createdBy, Instant now,
+                                          int totalInternal, int totalExternal, int matchedCount,
+                                          int diffCount, String itemsJson) {
+        ReconciliationBatchEntity entity = new ReconciliationBatchEntity();
+        entity.setChannel(channel);
+        entity.setAsOf(asOf);
+        entity.setCreatedBy(createdBy);
+        entity.setCreatedAt(now);
+        entity.setTotalInternal(totalInternal);
+        entity.setTotalExternal(totalExternal);
+        entity.setMatchedCount(matchedCount);
+        entity.setDiffCount(diffCount);
+        entity.setItemsJson(itemsJson);
+        reconciliationBatches.insert(entity);
+        if (entity.getId() == null) {
+            throw new IllegalStateException("保存对账批次后未取得主键");
+        }
+        return entity.getId();
+    }
+
+    public Optional<ReconciliationBatchRow> findReconciliationBatch(long id) {
+        ReconciliationBatchEntity entity = reconciliationBatches.selectById(id);
+        if (entity == null) {
+            return Optional.empty();
+        }
+        return Optional.of(new ReconciliationBatchRow(
+                entity.getId(),
+                entity.getChannel(),
+                entity.getAsOf(),
+                entity.getCreatedBy(),
+                entity.getCreatedAt(),
+                entity.getTotalInternal(),
+                entity.getTotalExternal(),
+                entity.getMatchedCount(),
+                entity.getDiffCount(),
+                entity.getItemsJson()));
     }
 
     private static Bond toBond(FinanceBondEntity entity) {

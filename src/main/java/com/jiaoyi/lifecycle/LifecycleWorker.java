@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import com.jiaoyi.common.TimeSource;
 import com.jiaoyi.evaluation.EvaluationService;
 import com.jiaoyi.evaluation.EvaluationSummary;
+import com.jiaoyi.finance.FinanceSettlementService;
 import com.jiaoyi.lot.LotRepository;
 import com.jiaoyi.lot.LotStatus;
 import com.jiaoyi.opening.OpeningService;
@@ -29,15 +30,17 @@ public class LifecycleWorker {
     private final OpeningService openingService;
     private final EvaluationService evaluationService;
     private final PublicityService publicityService;
+    private final FinanceSettlementService financeSettlement;
     private final TimeSource timeSource;
 
     public LifecycleWorker(LotRepository lots, OpeningService openingService,
                            EvaluationService evaluationService, PublicityService publicityService,
-                           TimeSource timeSource) {
+                           FinanceSettlementService financeSettlement, TimeSource timeSource) {
         this.lots = lots;
         this.openingService = openingService;
         this.evaluationService = evaluationService;
         this.publicityService = publicityService;
+        this.financeSettlement = financeSettlement;
         this.timeSource = timeSource;
     }
 
@@ -81,6 +84,12 @@ public class LifecycleWorker {
                 failed++;
                 log.error("开始公示失败，保留 EVALUATED 等待重试: lotId={}", lotId, e);
             }
+        }
+        try {
+            financeSettlement.settleTerminalLots();
+        } catch (Exception e) {
+            failed++;
+            log.error("担保结算补偿失败，将在下一轮重试", e);
         }
         return new TickSummary(opened, evaluated, publicityStarted, failed);
     }

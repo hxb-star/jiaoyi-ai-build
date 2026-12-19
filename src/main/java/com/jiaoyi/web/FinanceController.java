@@ -23,7 +23,11 @@ import com.jiaoyi.finance.BondType;
 import com.jiaoyi.finance.FinanceCallbackResult;
 import com.jiaoyi.finance.FinanceCallbackService;
 import com.jiaoyi.finance.FinanceOrder;
+import com.jiaoyi.finance.FinanceReconciliationService;
 import com.jiaoyi.finance.FinanceService;
+import com.jiaoyi.finance.FinanceSettlementService;
+import com.jiaoyi.finance.ReconciliationBatch;
+import com.jiaoyi.finance.ReconciliationRequest;
 import com.jiaoyi.organization.OrganizationRepository;
 
 /** 投标担保申请/查询与公开验签回调接口。 */
@@ -32,13 +36,19 @@ import com.jiaoyi.organization.OrganizationRepository;
 public class FinanceController {
 
     private final FinanceService financeService;
+    private final FinanceSettlementService settlementService;
+    private final FinanceReconciliationService reconciliationService;
     private final FinanceCallbackService callbackService;
     private final CurrentUserService currentUser;
     private final OrganizationRepository organizations;
 
-    public FinanceController(FinanceService financeService, FinanceCallbackService callbackService,
-                             CurrentUserService currentUser, OrganizationRepository organizations) {
+    public FinanceController(FinanceService financeService, FinanceSettlementService settlementService,
+                             FinanceReconciliationService reconciliationService,
+                             FinanceCallbackService callbackService, CurrentUserService currentUser,
+                             OrganizationRepository organizations) {
         this.financeService = financeService;
+        this.settlementService = settlementService;
+        this.reconciliationService = reconciliationService;
         this.callbackService = callbackService;
         this.currentUser = currentUser;
         this.organizations = organizations;
@@ -56,6 +66,25 @@ public class FinanceController {
     @GetMapping("/lots/{lotId}/bonds")
     public List<BondView> list(@PathVariable long lotId) {
         return financeService.listBonds(lotId, currentUser.require()).stream().map(this::view).toList();
+    }
+
+    @PostMapping("/lots/{lotId}/bonds/{bondId}/forfeit")
+    @PreAuthorize("hasRole('PURCHASER')")
+    public BondView forfeit(@PathVariable long lotId, @PathVariable long bondId) {
+        return view(settlementService.requestForfeit(lotId, bondId, currentUser.require()));
+    }
+
+    @PostMapping("/finance/reconciliations")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("hasRole('SUPERVISOR')")
+    public ReconciliationBatch reconcile(@RequestBody ReconciliationRequest request) {
+        return reconciliationService.reconcile(currentUser.require(), request);
+    }
+
+    @GetMapping("/finance/reconciliations/{batchId}")
+    @PreAuthorize("hasRole('SUPERVISOR')")
+    public ReconciliationBatch reconciliation(@PathVariable long batchId) {
+        return reconciliationService.find(currentUser.require(), batchId);
     }
 
     @PostMapping("/finance/callbacks/{channel}")

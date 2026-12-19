@@ -13,6 +13,7 @@ import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.auth.CurrentUser;
 import com.jiaoyi.common.ApiException;
 import com.jiaoyi.common.TimeSource;
+import com.jiaoyi.finance.FinanceSettlementService;
 import com.jiaoyi.lot.LotRepository;
 import com.jiaoyi.lot.LotStatus;
 import com.jiaoyi.lot.TenderLot;
@@ -30,13 +31,15 @@ public class LotActionService {
     private final LotRepository lots;
     private final ProjectRepository projects;
     private final AuditService audit;
+    private final FinanceSettlementService financeSettlement;
     private final TimeSource timeSource;
 
     public LotActionService(LotRepository lots, ProjectRepository projects, AuditService audit,
-                            TimeSource timeSource) {
+                            FinanceSettlementService financeSettlement, TimeSource timeSource) {
         this.lots = lots;
         this.projects = projects;
         this.audit = audit;
+        this.financeSettlement = financeSettlement;
         this.timeSource = timeSource;
     }
 
@@ -68,5 +71,6 @@ public class LotActionService {
         details.put("awardedAt", now.toString());
         details.put("publicityEndAt", lot.publicityEndAt().toString());
         audit.append(lotId, Actor.of(actor), "LOT_AWARDED", details);
+        financeSettlement.requestAwardSettlements(lotId, now, Actor.of(actor), actor.id());
     }
 }
