@@ -8,16 +8,33 @@
         DRAFT: "草稿",
         PUBLISHED: "投标中",
         OPENED: "已开标",
+        EXPERT_REVIEW: "专家评审",
         EVALUATED: "已评审",
         PUBLICITY: "候选人公示",
         AWARDED: "已定标",
         ARCHIVED: "已归档",
         FAILED: "流标"
     };
-    const ROLE_LABELS = { PURCHASER: "采购人", SUPPLIER: "供应商", SUPERVISOR: "监管" };
+    const ROLE_LABELS = { PURCHASER: "采购人", SUPPLIER: "供应商", SUPERVISOR: "监管", EXPERT: "评审专家" };
     const BID_STATUS_LABELS = {
         PENDING: "待提交", SEALED: "已密封", WITHDRAWN: "已撤回",
         OPENED: "已开标", VALID: "有效投标", INVALID: "无效投标"
+    };
+    const BOND_TYPE_LABELS = { CASH: "现金保证金", GUARANTEE: "银行保函" };
+    const BOND_STATUS_LABELS = {
+        PENDING: "待生效/待处理", ACTIVE: "已生效", RELEASED: "已退还/解除", FORFEITED: "已没收", FAILED: "失败"
+    };
+    const ORDER_PURPOSE_LABELS = {
+        ACTIVATE: "生效收款/开立", REFUND: "退还保证金", RELEASE: "解除保函", FORFEIT: "没收/索赔"
+    };
+    const ORDER_STATUS_LABELS = { PENDING: "待回调", SUCCEEDED: "已完成", FAILED: "失败" };
+    const CASE_TYPE_LABELS = { OBJECTION: "异议", COMPLAINT: "投诉" };
+    const CASE_STATUS_LABELS = { OPEN: "未决", REJECTED: "不成立/驳回", UPHELD: "成立" };
+    const EXPERT_STATUS_LABELS = {
+        PENDING: "独立评分中", READY: "评分齐备 · 待复核", RETURNED: "已退回重评", CONFIRMED: "复核已确认"
+    };
+    const EXPERT_ROLE_LABELS = {
+        SCORER: "评分专家", REVIEWER: "复核专家", SUPERVISOR: "监管只读", PURCHASER: "采购人进度"
     };
     const ACTION_LABELS = {
         PROJECT_CREATED: "创建项目草稿",
@@ -31,10 +48,34 @@
         LOT_FAILED: "自动评审 · 流标",
         CANDIDATE_PUBLICITY_STARTED: "开始中标候选人公示",
         LOT_AWARDED: "公示期满 · 定标",
-        LOT_ARCHIVED: "归档并生成快照"
+        LOT_ARCHIVED: "归档并生成快照",
+        BID_BOND_CREATED: "申请投标担保",
+        BID_BOND_ACTIVATED: "担保生效",
+        BOND_ACTIVATION_FAILED: "担保生效失败",
+        BOND_SETTLEMENT_REQUESTED: "创建担保结算单",
+        BOND_RELEASED: "担保已退还/解除",
+        BOND_FORFEITED: "担保已没收",
+        BOND_SETTLEMENT_FAILED: "担保结算失败",
+        ANNOUNCEMENT_PUBLISHED: "发布公告",
+        OBJECTION_FILED: "提交异议",
+        COMPLAINT_FILED: "提交投诉",
+        OBJECTION_DECIDED: "处理异议",
+        COMPLAINT_DECIDED: "处理投诉",
+        LOT_TERMINATED: "终止采购",
+        EXPERT_PANEL_CONFIGURED: "配置专家评审面板",
+        EXPERT_REVIEW_STARTED: "开始专家评审",
+        EXPERT_SCORES_SUBMITTED: "专家提交评分",
+        EXPERT_REVIEW_READY: "专家评分齐备",
+        EXPERT_REVIEW_RETURNED: "退回专家重新评分",
+        EXPERT_REVIEW_CONFIRMED: "复核确认专家评分",
+        RECONCILIATION_COMPLETED: "完成通道对账"
     };
-    const FLOW = [
+    const FLOW_BASE = [
         ["PUBLISHED", "发布"], ["OPENED", "开标"], ["EVALUATED", "评审"],
+        ["PUBLICITY", "公示"], ["AWARDED", "定标"], ["ARCHIVED", "归档"]
+    ];
+    const FLOW_EXPERT = [
+        ["PUBLISHED", "发布"], ["OPENED", "开标"], ["EXPERT_REVIEW", "专家评审"], ["EVALUATED", "复核"],
         ["PUBLICITY", "公示"], ["AWARDED", "定标"], ["ARCHIVED", "归档"]
     ];
 
@@ -53,7 +94,13 @@
         modalOpen: false,
         lastUpdated: null,
         listRequestSeq: 0,
-        detailRequestSeq: 0
+        detailRequestSeq: 0,
+        context: { bonds: [], objections: [], announcements: [], expertReview: null },
+        expertUsers: null,
+        supervision: {
+            summary: null, page: 0, size: 10, total: 0,
+            filters: { status: "", keyword: "", from: "", to: "" }
+        }
     };
 
     // ------------------------------------------------------------ 辅助函数
@@ -186,6 +233,17 @@
         return data;
     }
 
+    // 对“当前角色可能看不到、尚未生成或尚未轮到的模块”做降级加载；401 仍必须退出登录。
+    async function optionalApi(path, fallback) {
+        try {
+            return await api(path);
+        } catch (e) {
+            if (e.status === 401) throw e;
+            if (e.status === 403 || e.status === 404 || e.status === 409) return fallback;
+            throw e;
+        }
+    }
+
     async function signIn(username, password) {
         let token;
         try {
@@ -215,6 +273,13 @@
         state.lotId = null;
         state.view = "list";
         state.pendingSubmission = null;
+        state.context = { bonds: [], objections: [], announcements: [], expertReview: null };
+        state.expertUsers = null;
+        state.supervision.summary = null;
+        state.supervision.total = 0;
+        state.supervision.page = 0;
+        state.supervision.filters = { status: "", keyword: "", from: "", to: "" };
+        if ($("#supervision-filter-form")) $("#supervision-filter-form").reset();
     }
 
     function showLogin() {
@@ -232,12 +297,17 @@
         $("#user-org").textContent = state.me.orgName;
         $("#user-role").textContent = ROLE_LABELS[state.me.role] || state.me.role;
         $("#new-lot-btn").hidden = state.me.role !== "PURCHASER";
+        $("#supervisor-panel").hidden = state.me.role !== "SUPERVISOR";
     }
 
     // ------------------------------------------------------------ 列表视图
     async function loadLots() {
         const seq = ++state.listRequestSeq;
         if (state.view === "list") showError("#list-error", "");
+        if (state.me.role === "SUPERVISOR") {
+            await loadSupervision(seq);
+            return;
+        }
         try {
             const lots = await api("/api/lots");
             // 响应较慢的列表请求不得把用户从期间已打开的详情视图中拉走。
@@ -248,6 +318,136 @@
             if (seq !== state.listRequestSeq || state.view !== "list") return;
             showError("#list-error", e.message);
             if (e.status === 401) forceLogout("登录状态已失效，请重新登录");
+        }
+    }
+
+    function supervisionQuery() {
+        const s = state.supervision;
+        const params = new URLSearchParams();
+        params.set("page", String(s.page));
+        params.set("size", String(s.size));
+        if (s.filters.status) params.set("status", s.filters.status);
+        if (s.filters.keyword) params.set("keyword", s.filters.keyword);
+        if (s.filters.from) params.set("from", s.filters.from);
+        if (s.filters.to) params.set("to", s.filters.to);
+        return params.toString();
+    }
+
+    async function loadSupervision(seq) {
+        try {
+            const results = await Promise.all([
+                api("/api/supervision/summary"),
+                api("/api/supervision/lots?" + supervisionQuery())
+            ]);
+            if (seq !== state.listRequestSeq || state.view !== "list") return;
+            const summary = results[0];
+            const page = results[1];
+            state.supervision.summary = summary;
+            state.supervision.total = page.total || 0;
+            state.lots = (page.items || []).map((item) => ({
+                lotId: item.lotId,
+                projectId: item.projectId,
+                projectNo: item.projectNo,
+                name: item.lotName,
+                description: `${item.projectName}${item.awardedSupplierName ? " · 中标：" + item.awardedSupplierName : ""}`,
+                status: item.status,
+                maxPriceCents: item.maxPriceCents,
+                bidDeadline: item.bidDeadline,
+                purchaserOrgName: item.purchaserOrgName,
+                winningPriceCents: item.awardPriceCents ?? null,
+                manage: false
+            }));
+            renderSupervisionSummary();
+            renderList();
+            renderSupervisionPager();
+        } catch (e) {
+            if (seq !== state.listRequestSeq || state.view !== "list") return;
+            showError("#list-error", e.message);
+            if (e.status === 401) forceLogout("登录状态已失效，请重新登录");
+        }
+    }
+
+    function renderSupervisionSummary() {
+        const s = state.supervision.summary;
+        if (!s) return;
+        const statusCounts = s.lotsByStatus || {};
+        const items = [
+            ["标段总数", s.totalLots],
+            ["已定标", s.awardedLots],
+            ["有效担保", `${s.activeBonds} 笔 / ¥ ${formatYuan(s.activeBondAmountCents)}`],
+            ["阻断案件（未决/成立）", s.blockingCases],
+            ["待复核专家评审", s.readyExpertReviews],
+            ["最高限价合计", `¥ ${formatYuan(s.totalMaxPriceCents)}`]
+        ];
+        const chips = Object.keys(statusCounts).filter((k) => statusCounts[k] > 0)
+            .map((k) => `${STATUS_LABELS[k] || k} ${statusCounts[k]}`).join(" · ");
+        $("#supervision-summary").innerHTML = items.map(([label, value]) =>
+            `<div class="summary-card"><label>${esc(label)}</label><strong>${esc(value)}</strong></div>`
+        ).join("") + (chips ? `<p class="summary-chips muted small">${esc(chips)}</p>` : "");
+    }
+
+    function renderSupervisionPager() {
+        const s = state.supervision;
+        const pager = $("#supervision-pager");
+        if (!pager) return;
+        const pages = Math.max(1, Math.ceil(s.total / s.size));
+        pager.hidden = s.total <= s.size;
+        $("#sup-page-info").textContent = `第 ${s.page + 1} / ${pages} 页 · 共 ${s.total} 条`;
+        $("#sup-prev").disabled = s.page <= 0;
+        $("#sup-next").disabled = s.page + 1 >= pages;
+    }
+
+    async function downloadCsv(path, filename) {
+        const token = sessionStorage.getItem(AUTH_KEY);
+        const res = await fetch(path, { headers: token ? { Authorization: "Basic " + token } : {} });
+        if (!res.ok) {
+            const text = await res.text();
+            let message = `导出失败（HTTP ${res.status}）`;
+            try { message = JSON.parse(text).message || message; } catch (ignored) { /* 保留默认提示 */ }
+            throw new Error(message);
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    async function submitReconciliation() {
+        const raw = $("#recon-json").value.trim();
+        if (!raw) {
+            toast("请先粘贴对账 JSON", "error");
+            return;
+        }
+        let body;
+        try {
+            body = JSON.parse(raw);
+        } catch (e) {
+            toast("对账 JSON 格式不正确", "error");
+            return;
+        }
+        const button = $("#recon-submit");
+        button.disabled = true;
+        try {
+            const batch = await api("/api/finance/reconciliations", { method: "POST", body });
+            const counts = {};
+            (batch.items || []).forEach((item) => {
+                counts[item.classification] = (counts[item.classification] || 0) + 1;
+            });
+            $("#recon-result").innerHTML = `<div class="notice notice-ok">对账批次 #${esc(batch.id)} · 内部 ${batch.totalInternal} 笔 / 外部 ${batch.totalExternal} 笔 · 一致 ${batch.matchedCount} 笔 · 差异 ${batch.diffCount} 笔</div>
+                <p class="muted small">${Object.keys(counts).map((k) => `${esc(k)} ${counts[k]}`).join(" · ")}</p>
+                <div class="table-wrap"><table class="results-table"><thead><tr><th>订单号</th><th>分类</th><th>内部</th><th>外部</th><th>说明</th></tr></thead><tbody>
+                ${(batch.items || []).map((item) => `<tr><td class="mono">${esc(item.orderNo)}</td><td>${esc(item.classification)}</td><td>${esc(item.internalStatus || "—")} / ${item.internalAmountCents ?? "—"}</td><td>${esc(item.externalStatus || "—")} / ${item.externalAmountCents ?? "—"}</td><td>${esc(item.detail || "")}</td></tr>`).join("")}
+                </tbody></table></div>`;
+            toast("对账批次已保存。", "success");
+        } catch (e) {
+            toast(e.message, "error");
+        } finally {
+            button.disabled = false;
         }
     }
 
@@ -320,6 +520,7 @@
         state.audit = [];
         state.verify = null;
         state.pendingSubmission = null;
+        state.context = { bonds: [], objections: [], announcements: [], expertReview: null };
         state.view = "detail";
         setHidden("#list-view", true);
         setHidden("#detail-view", false);
@@ -363,6 +564,8 @@
             state.lastUpdated = new Date();
             state.auditError = null;
             await loadAuditForDetail(reqSeq);
+            if (reqSeq !== state.detailRequestSeq || state.view !== "detail" || state.lotId !== lotId) return;
+            await loadDetailContext(lotId, reqSeq, detail);
             if (reqSeq !== state.detailRequestSeq || state.view !== "detail" || state.lotId !== lotId) return;
             showError("#detail-error", "");
             renderDetail();
@@ -417,9 +620,43 @@
         }
     }
 
-    function flowSteps(status) {
-        const currentIndex = FLOW.findIndex(([code]) => code === status);
-        return `<div class="flow-steps" aria-label="标段进度">` + FLOW.map(([code, label], index) => {
+    async function loadDetailContext(lotId, expectedSeq, detail) {
+        if (!detail || !state.me) return;
+        const me = state.me;
+        const lot = detail.lot;
+        const canSeeBonds = me.role === "SUPERVISOR"
+            || (me.role === "PURCHASER" && lot.manage) || me.role === "SUPPLIER";
+        const canSeeObjections = (me.role === "SUPERVISOR"
+            || (me.role === "PURCHASER" && lot.manage) || me.role === "SUPPLIER") && lot.status !== "DRAFT";
+        const canSeeExpert = lot.evaluationRule === "EXPERT_SCORE_V1"
+            && ["EXPERT_REVIEW", "EVALUATED", "PUBLICITY", "AWARDED", "ARCHIVED", "FAILED"].includes(lot.status)
+            && (me.role === "EXPERT" || me.role === "SUPERVISOR"
+                || (me.role === "PURCHASER" && lot.manage));
+        try {
+            const values = await Promise.all([
+                canSeeBonds ? optionalApi(`/api/lots/${lotId}/bonds`, []) : Promise.resolve([]),
+                canSeeObjections ? optionalApi(`/api/lots/${lotId}/objections`, []) : Promise.resolve([]),
+                optionalApi("/api/public/announcements", []).then((list) =>
+                    (Array.isArray(list) ? list : []).filter((item) => item.lotId === lotId)),
+                canSeeExpert ? optionalApi(`/api/lots/${lotId}/expert-review`, null) : Promise.resolve(null)
+            ]);
+            if (expectedSeq !== state.detailRequestSeq || state.lotId !== lotId || state.view !== "detail") return;
+            state.context = {
+                bonds: values[0] || [],
+                objections: values[1] || [],
+                announcements: values[2] || [],
+                expertReview: values[3] || null
+            };
+        } catch (e) {
+            if (e.status === 401) throw e;
+            // 上下文模块是辅助面板，加载失败不覆盖已展示的标段详情。
+        }
+    }
+
+    function flowSteps(status, evaluationRule) {
+        const flow = evaluationRule === "EXPERT_SCORE_V1" ? FLOW_EXPERT : FLOW_BASE;
+        const currentIndex = flow.findIndex(([code]) => code === status);
+        return `<div class="flow-steps" aria-label="标段进度">` + flow.map(([code, label], index) => {
             let cls = "";
             if (status === "FAILED") {
                 if (code === "PUBLISHED" || code === "OPENED") cls = "done";
@@ -447,16 +684,29 @@
             hint = "发布后投标截止时间、最高限价、公示期和评审规则全部冻结，不能再改。";
         } else if (lot.manage && lot.status === "PUBLICITY") {
             // awardable 由服务端根据数据库 UTC 时间计算；绝不可信任浏览器时钟来决定此按钮是否可用。
-            const publicityEnded = !!lot.awardable;
-            actions.push(`<button class="btn btn-accent" type="button" data-action="award-lot" ${publicityEnded ? "" : "disabled"}>${publicityEnded ? "公示期满 · 确认定标" : "公示期未满"}</button>`);
-            hint = publicityEnded
-                ? `公示期至 ${formatDateTime(lot.publicityEndAt)}，已届满。系统只能授予评审产生的第一中标候选人。`
-                : `公示期至 ${formatDateTime(lot.publicityEndAt)}。按钮是否可用由服务器时间判定，到期后自动可用；即使绕过页面直接调用，服务器也会拒绝未满公示期的定标。`;
+            const blocking = lot.blockingCaseCount || 0;
+            if (blocking > 0) {
+                actions.push(`<button class="btn btn-accent" type="button" data-action="award-lot" disabled>存在阻断异议/投诉</button>`);
+                if (state.context.objections.some((item) => item.status === "UPHELD")) {
+                    actions.push(`<button class="btn btn-danger" type="button" data-action="terminate-lot">终止采购并流标</button>`);
+                }
+                hint = `存在 ${blocking} 件未决或已成立的异议/投诉，定标门已阻断。驳回全部阻断案件后才能定标；已成立时只能终止采购后归档。`;
+            } else {
+                const publicityEnded = !!lot.awardable;
+                actions.push(`<button class="btn btn-accent" type="button" data-action="award-lot" ${publicityEnded ? "" : "disabled"}>${publicityEnded ? "公示期满 · 确认定标" : "公示期未满"}</button>`);
+                hint = publicityEnded
+                    ? `公示期至 ${formatDateTime(lot.publicityEndAt)}，已届满且无阻断案件。系统只能授予评审产生的第一中标候选人。`
+                    : `公示期至 ${formatDateTime(lot.publicityEndAt)}。按钮是否可用由服务器时间判定，到期后自动可用；即使绕过页面直接调用，服务器也会拒绝未满公示期的定标。`;
+            }
         } else if (lot.manage && (lot.status === "AWARDED" || lot.status === "FAILED")) {
             actions.push(`<button class="btn btn-primary" type="button" data-action="archive-lot">归档并生成快照</button>`);
             hint = lot.status === "AWARDED" ? "归档后将生成项目快照和 SHA-256 摘要，标段进入不可变状态。" : "流标标段可直接归档；归档后进入不可变状态。";
         } else if (me.role === "SUPERVISOR") {
-            hint = "监管账号只读：可查看全部标段、审计时间线并校验全局审计链。";
+            hint = "监管账号只读：可查看标段、担保、公告异议、专家评审、审计时间线，并在列表页查询导出与对账。";
+        } else if (me.role === "EXPERT") {
+            hint = lot.status === "EXPERT_REVIEW"
+                ? "你只能看到分配给自己的专家任务；评分专家之间互不可见原始分值。"
+                : "专家账号只读，评审结束后的结果以正式公告和评审记录为准。";
         } else if (me.role === "SUPPLIER" && lot.status === "PUBLISHED" && lot.biddingOpen) {
             hint = "请用报价表单生成加密信封。平台在开标前只保存密文，不读取或展示你的报价。";
         } else if (me.role === "SUPPLIER" && lot.status === "PUBLISHED") {
@@ -480,7 +730,7 @@
                 </div>
             </div>
         </section>
-        ${flowSteps(lot.status)}
+        ${flowSteps(lot.status, lot.evaluationRule)}
         ${actionHtml}`;
 
         const projectPanel = `
@@ -504,6 +754,10 @@
         left += renderWinnerAndFailure(detail);
         left += renderOpeningPanel(detail);
         left += renderEvaluationPanel(detail);
+        left += renderExpertPanel(detail);
+        left += renderObjectionPanel(detail);
+        left += renderAnnouncementPanel(detail);
+        left += renderFinancePanel(detail);
         left += renderArchivePanel(detail);
         if (me.role === "SUPPLIER") {
             left += renderSupplierBidPanel(detail);
@@ -596,7 +850,193 @@
             <div class="panel-body flush"><div class="table-wrap"><table class="results-table">
                 <thead><tr><th>排名</th><th>投标人</th><th>评审报价</th><th>结论</th><th>依据</th></tr></thead><tbody>${rows}</tbody>
             </table></div></div>
-            <div class="panel-body" style="padding-top:13px"><p class="panel-note" style="margin:0">规则 ${esc(detail.lot.evaluationRule)}：解密成功且 0 &lt; 报价 ≤ 最高限价者为有效；按报价升序、提交时间升序、投标 ID 升序排序。</p></div>
+            <div class="panel-body" style="padding-top:13px"><p class="panel-note" style="margin:0">${detail.lot.evaluationRule === "EXPERT_SCORE_V1"
+                ? "规则 EXPERT_SCORE_V1：三名专家对有效投标独立评分，复核确认后按总分降序；同分按报价、提交时间、投标 ID 排序。"
+                : "规则 LOWEST_PRICE_V1：解密成功且 0 &lt; 报价 ≤ 最高限价者为有效；按报价升序、提交时间升序、投标 ID 升序排序。"}</p></div>
+        </section>`;
+    }
+
+    function renderFinancePanel(detail) {
+        const me = state.me;
+        const lot = detail.lot;
+        const bonds = state.context.bonds || [];
+        const visible = me.role === "SUPPLIER" || me.role === "SUPERVISOR"
+            || (me.role === "PURCHASER" && lot.manage);
+        if (!visible) return "";
+        const required = lot.bidBondCents || 0;
+        if (required <= 0 && !bonds.length) return "";
+        let content = "";
+        if (required <= 0) {
+            content += `<p class="panel-note">本标段未要求投标担保。</p>`;
+        } else {
+            const myBond = bonds.find((bond) => bond.supplierOrgId === me.orgId);
+            const activeBond = myBond && myBond.status === "ACTIVE";
+            content += `<div class="fact-boxes">
+                <div class="fact-box"><label>投标担保要求</label><strong>¥ ${formatYuan(required)}</strong><small>金额由标段冻结要求决定，客户端不能自定。</small></div>
+                <div class="fact-box"><label>可选类型</label><strong style="font-size:13px">现金保证金 / 银行保函</strong><small>必须等待通道验签回调生效后方可投标。</small></div>
+            </div>`;
+            if (me.role === "SUPPLIER" && lot.status === "PUBLISHED" && lot.biddingOpen && !myBond) {
+                content += `<form id="bond-form" class="inline-form" autocomplete="off">
+                    <label class="field"><span>担保类型</span>
+                        <select id="bond-type"><option value="CASH">现金保证金</option><option value="GUARANTEE">银行保函</option></select>
+                    </label>
+                    <label class="field"><span>保函有效期（仅保函，本地时间）</span>
+                        <input id="bond-valid-until" type="datetime-local" step="1">
+                    </label>
+                    <button class="btn btn-primary btn-sm" type="submit">申请担保（¥ ${formatYuan(required)}）</button>
+                </form>`;
+            }
+            if (me.role === "SUPPLIER" && lot.status === "PUBLISHED" && lot.biddingOpen && !activeBond) {
+                content += `<div class="secure-note"><span class="lock">!</span><div>当前没有已生效担保，提交新投标会被系统拒绝；待渠道回调成功后刷新状态。</div></div>`;
+            }
+        }
+        if (!bonds.length) {
+            if (required > 0) content += `<p class="panel-note">暂无担保记录。</p>`;
+        } else {
+            const rows = bonds.map((bond) => {
+                const orders = (bond.orders || []).map((order) => `<div class="order-line">
+                    <span class="mono">${esc(order.orderNo)}</span> · ${esc(ORDER_PURPOSE_LABELS[order.purpose] || order.purpose)}
+                    · ${esc(ORDER_STATUS_LABELS[order.status] || order.status)}
+                    ${order.failureReason ? `<span class="reason">（${esc(order.failureReason)}）</span>` : ""}
+                </div>`).join("");
+                const canForfeit = me.role === "PURCHASER" && lot.manage && lot.status === "AWARDED"
+                    && bond.status === "ACTIVE" && lot.awardedSupplierOrgId === bond.supplierOrgId;
+                return `<tr>
+                    <td><strong>${esc(bond.supplierName)}</strong><div class="muted small">${esc(bond.bondNo)}</div></td>
+                    <td>${esc(BOND_TYPE_LABELS[bond.bondType] || bond.bondType)}</td>
+                    <td class="money">¥ ${formatYuan(bond.amountCents)}</td>
+                    <td>${esc(BOND_STATUS_LABELS[bond.status] || bond.status)}${bond.validUntil ? `<div class="muted small">有效期至 ${formatDateTime(bond.validUntil)}</div>` : ""}</td>
+                    <td>${orders || '<span class="muted">暂无订单</span>'}${canForfeit ? `<div style="margin-top:7px"><button class="btn btn-danger btn-sm" type="button" data-action="forfeit-bond" data-bond-id="${bond.id}">没收/索赔中标担保</button></div>` : ""}</td>
+                </tr>`;
+            }).join("");
+            content += `<div class="table-wrap"><table class="results-table">
+                <thead><tr><th>供应商 / 担保</th><th>类型</th><th>金额</th><th>状态</th><th>订单</th></tr></thead>
+                <tbody>${rows}</tbody></table></div>`;
+        }
+        return `<section class="panel">
+            <div class="panel-head"><div><p class="panel-kicker">BID BOND & SETTLEMENT</p><h2>投标担保与结算</h2></div></div>
+            <div class="panel-body">${content}</div>
+        </section>`;
+    }
+
+    function renderAnnouncementPanel(detail) {
+        const list = state.context.announcements || [];
+        if (!list.length) return "";
+        return `<section class="panel">
+            <div class="panel-head"><div><p class="panel-kicker">PUBLIC ANNOUNCEMENTS</p><h2>项目公告</h2></div></div>
+            <div class="panel-body">${list.map((item) => `<details class="announcement-box">
+                <summary><strong>${esc(item.title)}</strong><span class="muted small">${formatDateTime(item.publishedAt)}</span></summary>
+                <pre class="announcement-content">${esc(item.content)}</pre>
+            </details>`).join("")}</div>
+        </section>`;
+    }
+
+    function renderObjectionPanel(detail) {
+        const me = state.me;
+        const lot = detail.lot;
+        const canView = me.role === "SUPERVISOR" || (me.role === "PURCHASER" && lot.manage)
+            || me.role === "SUPPLIER";
+        if (!canView || lot.status === "DRAFT") return "";
+        const cases = state.context.objections || [];
+        const canFile = me.role === "SUPPLIER" && lot.status === "PUBLICITY";
+        let content = "";
+        if (cases.length) {
+            content += `<div class="case-list">${cases.map((item) => {
+                const canDecide = item.status === "OPEN" && (
+                    (item.caseType === "OBJECTION" && me.role === "PURCHASER" && lot.manage)
+                    || (item.caseType === "COMPLAINT" && me.role === "SUPERVISOR")
+                );
+                return `<article class="case-card">
+                    <div class="case-head"><strong>${esc(CASE_TYPE_LABELS[item.caseType] || item.caseType)} · ${esc(item.title)}</strong>
+                        <span class="status-badge status-${item.status === "OPEN" ? "publicity" : item.status === "UPHELD" ? "failed" : "archived"}">${esc(CASE_STATUS_LABELS[item.status] || item.status)}</span></div>
+                    <p class="case-body">${esc(item.content)}</p>
+                    <p class="muted small">提交人：${esc(item.supplierName)} · ${formatDateTime(item.createdAt)}${item.decisionNote ? ` · 处理意见：${esc(item.decisionNote)}` : ""}</p>
+                    ${canDecide ? `<div class="case-actions">
+                        <button class="btn btn-outline btn-sm" type="button" data-action="decide-case" data-case-id="${item.id}" data-decision="REJECTED">驳回 / 不成立</button>
+                        <button class="btn btn-danger btn-sm" type="button" data-action="decide-case" data-case-id="${item.id}" data-decision="UPHELD">认定成立</button>
+                    </div>` : ""}
+                </article>`;
+            }).join("")}</div>`;
+        } else {
+            content += `<p class="panel-note">暂无${me.role === "SUPPLIER" ? "我的" : ""}异议或投诉记录。</p>`;
+        }
+        if (canFile) {
+            content += `<form id="objection-form" class="stacked-form" autocomplete="off">
+                <div class="inline-form">
+                    <label class="field"><span>类型</span>
+                        <select id="objection-type"><option value="OBJECTION">异议（采购人处理）</option><option value="COMPLAINT">投诉（监管处理）</option></select>
+                    </label>
+                    <label class="field"><span>标题</span><input id="objection-title" type="text" maxlength="200" placeholder="简要标题" required></label>
+                </div>
+                <label class="field"><span>具体内容</span><textarea id="objection-content" rows="2" maxlength="2000" placeholder="请说明事实、理由与请求" required></textarea></label>
+                <button class="btn btn-primary btn-sm" type="submit">提交公示期异议/投诉</button>
+            </form>`;
+        }
+        return `<section class="panel">
+            <div class="panel-head"><div><p class="panel-kicker">OBJECTIONS & COMPLAINTS</p><h2>异议与投诉</h2></div></div>
+            <div class="panel-body">${content}</div>
+        </section>`;
+    }
+
+    function renderExpertPanel(detail) {
+        const view = state.context.expertReview;
+        if (!view) return "";
+        const lot = detail.lot;
+        const statusLabel = EXPERT_STATUS_LABELS[view.reviewStatus] || view.reviewStatus;
+        const roleLabel = EXPERT_ROLE_LABELS[view.myAssignmentRole] || view.myAssignmentRole;
+        let content = `<div class="fact-boxes">
+            <div class="fact-box"><label>当前轮次 / 状态</label><strong>第 ${view.roundNo} 轮 · ${esc(statusLabel)}</strong></div>
+            <div class="fact-box"><label>评分进度</label><strong>${view.submittedCount} / ${view.scorerCount} 名专家已提交</strong></div>
+            <div class="fact-box"><label>我的身份</label><strong>${esc(roleLabel)}</strong></div>
+            <div class="fact-box"><label>标段阶段</label><strong>${esc(STATUS_LABELS[view.lotStatus] || view.lotStatus)}</strong></div>
+        </div>`;
+        if (view.returnReason && view.reviewStatus !== "PENDING") {
+            content += `<div class="notice notice-error">上次退回原因：${esc(view.returnReason)}</div>`;
+        }
+        if (view.myAssignmentRole === "SCORER" && view.reviewStatus === "PENDING" && !view.myScored
+            && lot.status === "EXPERT_REVIEW") {
+            const rows = (view.validBids || []).map((bid) => `<tr>
+                <td><strong>${esc(bid.supplierName)}</strong></td>
+                <td class="money">¥ ${formatYuan(bid.priceCents)}</td>
+                <td><input class="expert-score-input" type="number" min="0" max="100" step="1" data-bid-id="${bid.bidId}" aria-label="${esc(bid.supplierName)} 评分" required></td>
+            </tr>`).join("");
+            content += `<form id="expert-score-form" data-round-no="${view.roundNo}" class="stacked-form" autocomplete="off">
+                <div class="secure-note"><span class="lock">◇</span><div>请对每个有效投标独立给出 0–100 整数分。提交后本轮不可修改，其他评分专家看不到你的原始分值。</div></div>
+                <div class="table-wrap"><table class="results-table">
+                    <thead><tr><th>有效投标人</th><th>报价</th><th>我的评分（0–100）</th></tr></thead>
+                    <tbody>${rows}</tbody></table></div>
+                <button class="btn btn-primary btn-sm" type="submit">提交第 ${view.roundNo} 轮独立评分</button>
+            </form>`;
+        }
+        if ((view.myScores || []).length) {
+            content += `<p class="panel-note">我的已提交评分：${view.myScores.map((s) => {
+                const bid = (view.validBids || []).find((b) => b.bidId === s.bidId);
+                return `${esc(bid ? bid.supplierName : "投标 #" + s.bidId)} ${s.score} 分`;
+            }).join(" · ")}</p>`;
+        }
+        if (view.myAssignmentRole === "REVIEWER" && view.reviewStatus === "READY") {
+            content += `<div class="case-actions">
+                <button class="btn btn-primary btn-sm" type="button" data-action="confirm-expert">复核确认并产生评审结果</button>
+                <button class="btn btn-outline btn-sm" type="button" data-action="return-expert">退回重评</button>
+            </div>`;
+        }
+        if (view.allScores && view.allScores.length) {
+            const scoreRows = view.allScores.map((s) => {
+                const bid = (view.validBids || []).find((b) => b.bidId === s.bidId);
+                return `<tr><td>${esc(s.expertUsername)}</td><td>${esc(bid ? bid.supplierName : "投标 #" + s.bidId)}</td><td>${s.score}</td></tr>`;
+            }).join("");
+            content += `<details class="announcement-box" ${view.reviewStatus === "READY" ? "open" : ""}>
+                <summary><strong>全部专家评分（复核/监管可见）</strong></summary>
+                <div class="table-wrap"><table class="results-table">
+                    <thead><tr><th>专家</th><th>投标人</th><th>评分</th></tr></thead><tbody>${scoreRows}</tbody></table></div>
+            </details>`;
+        }
+        if (view.myAssignmentRole === "SCORER") {
+            content += `<p class="muted small">评分专家始终只能看到本人分值；复核人确认后投标结果会以正式评审结果和公告展示。</p>`;
+        }
+        return `<section class="panel">
+            <div class="panel-head"><div><p class="panel-kicker">EXPERT REVIEW</p><h2>专家独立评分与复核</h2></div></div>
+            <div class="panel-body">${content}</div>
         </section>`;
     }
 
@@ -604,8 +1044,8 @@
         if (!detail.archive) return "";
         return `<section class="panel"><div class="panel-head"><div><p class="panel-kicker">IMMUTABLE ARCHIVE</p><h2>归档快照</h2></div></div>
             <div class="panel-body"><div class="archive-box">
-                <h3>标段已归档，业务数据不可再修改</h3>
-                <p>快照包含项目、标段、开标记录、评审结果与归档时的审计链位置。管理员可以基于快照 JSON 重算摘要进行核对。</p>
+                <h3>标段已归档，交易主数据不可再修改</h3>
+                <p>快照为归档时点版本，包含项目、标段、开标/评审/公告/异议/专家/担保订单与归档时的审计链位置。归档后担保结算回调仍可更新担保与订单并追加审计，但不会改动交易主数据。管理员可以基于快照 JSON 重算摘要进行核对。</p>
                 <div class="hash-box"><label>快照 SHA-256</label><code>${esc(detail.archive.snapshotSha256)}</code></div>
                 <div class="hash-box"><label>归档前审计链头哈希</label><code>${esc(detail.archive.auditHeadHash)}</code></div>
                 <p style="margin-top:9px">归档时间：${formatDateTime(detail.archive.createdAt)}</p>
@@ -635,7 +1075,12 @@
         }
         const hasBid = !!myBid;
         const canWithdraw = myBid && myBid.status === "SEALED";
-        const buttonLabel = hasBid ? "加密并重新提交（新版本）" : "加密并提交密封投标";
+        const requiredBond = lot.bidBondCents || 0;
+        const activeBond = (state.context.bonds || []).some((bond) =>
+            bond.supplierOrgId === state.me.orgId && bond.status === "ACTIVE");
+        const bondMissing = requiredBond > 0 && !activeBond;
+        const buttonLabel = bondMissing ? "请先完成投标担保"
+            : (hasBid ? "加密并重新提交（新版本）" : "加密并提交密封投标");
         const receipt = hasBid
             ? `<div class="receipt-box">${receiptHtml(myBid)}
                 ${myBid.status === "WITHDRAWN" ? `<div class="receipt-meta" style="margin-top:5px">已撤回。你可以在截止前重新加密提交，系统会生成新的版本；旧版本永久保留但不参与开标。</div>` : ""}
@@ -646,6 +1091,7 @@
             <div class="panel-head"><div><p class="panel-kicker">SEALED BIDDING · 截止 ${formatDateTime(lot.bidDeadline)}</p><h2>${hasBid ? "修改或重新密封投标" : "提交密封投标"}</h2></div></div>
             <div class="panel-body">
                 <div class="secure-note"><span class="lock">▣</span><div>你的报价、交付天数和备注会在本浏览器内用随机 AES-256 密钥加密，再用开标公钥包装密钥。提交接口不接收明文报价；开标前页面只显示回执与密文哈希。</div></div>
+                ${bondMissing ? `<div class="notice notice-error">本标段要求 ¥ ${formatYuan(requiredBond)} 的投标担保，等待担保生效后才能提交新版本。</div>` : ""}
                 ${receipt}
                 <form id="bid-form" class="bid-form" autocomplete="off">
                     <label class="field"><span>投标报价（元） <em>*</em></span>
@@ -659,7 +1105,7 @@
                         <textarea id="bid-remark" rows="2" maxlength="500" placeholder="可选，最多 500 字；也包含在密文中"></textarea>
                     </label>
                     <div class="bid-actions">
-                        <button class="btn btn-primary" type="submit" id="bid-submit">${buttonLabel}</button>
+                        <button class="btn btn-primary" type="submit" id="bid-submit" ${bondMissing ? "disabled" : ""}>${buttonLabel}</button>
                         <span class="muted small">${hasBid ? `当前有效回执为版本 v${myBid.currentVersion}。再提交会产生 v${myBid.currentVersion + 1}，旧版本仍保留用于审计。` : "每次点击生成新的版本与回执；网络异常时直接重试会复用同一个幂等键。"}</span>
                     </div>
                 </form>
@@ -735,6 +1181,7 @@
         state.lotId = detail.lot.id;
         state.lastUpdated = new Date();
         await loadAuditForDetail(reqSeq);
+        await loadDetailContext(state.lotId, reqSeq, detail);
         if (reqSeq === state.detailRequestSeq) renderDetail();
     }
 
@@ -751,6 +1198,100 @@
                 state.pendingSubmission = null;
                 await applyDetail(detail);
                 toast("投标已撤回，截止前可以重新密封提交。", "success");
+            } catch (e) {
+                if (button) button.disabled = false;
+                toast(e.message, "error");
+                await refreshDetail(false);
+            }
+            return;
+        }
+        if (action === "terminate-lot") {
+            const reason = window.prompt("请输入终止采购原因（将进入流标并立即生成担保退还/解除订单）：");
+            if (reason === null) return;
+            if (!reason.trim()) { toast("终止原因不能为空", "error"); return; }
+            if (!window.confirm("确认终止采购？该操作不可撤销，之后只能归档。")) return;
+            if (button) button.disabled = true;
+            try {
+                const detail = await api(`/api/lots/${state.lotId}/terminate`, {
+                    method: "POST", body: { reason: reason.trim() }
+                });
+                await applyDetail(detail);
+                toast("已终止采购并进入流标，已为有效担保创建退还/解除订单。", "success");
+            } catch (e) {
+                if (button) button.disabled = false;
+                toast(e.message, "error");
+                await refreshDetail(false);
+            }
+            return;
+        }
+        if (action === "forfeit-bond") {
+            const bondId = Number(button.dataset.bondId);
+            if (!window.confirm("确认没收/索赔中标供应商的担保？将生成待通道回调的没收订单。")) return;
+            if (button) button.disabled = true;
+            try {
+                await api(`/api/lots/${state.lotId}/bonds/${bondId}/forfeit`, { method: "POST" });
+                await refreshDetail(false);
+                toast("已创建担保没收订单，等待渠道回调。", "success");
+            } catch (e) {
+                if (button) button.disabled = false;
+                toast(e.message, "error");
+                await refreshDetail(false);
+            }
+            return;
+        }
+        if (action === "decide-case") {
+            const caseId = Number(button.dataset.caseId);
+            const decision = button.dataset.decision;
+            const note = window.prompt(decision === "UPHELD"
+                ? "请输入认定成立的处理意见："
+                : "请输入驳回/不成立的处理意见：");
+            if (note === null) return;
+            if (!note.trim()) { toast("处理意见不能为空", "error"); return; }
+            if (button) button.disabled = true;
+            try {
+                await api(`/api/objections/${caseId}/decision`, {
+                    method: "POST", body: { decision, note: note.trim() }
+                });
+                await refreshDetail(false);
+                toast(decision === "UPHELD" ? "已认定成立，继续阻断定标。" : "已驳回，阻断案件数量已更新。", "success");
+            } catch (e) {
+                if (button) button.disabled = false;
+                toast(e.message, "error");
+                await refreshDetail(false);
+            }
+            return;
+        }
+        if (action === "confirm-expert") {
+            const view = state.context.expertReview;
+            if (!view) return;
+            if (!window.confirm(`确认第 ${view.roundNo} 轮专家评审结果？确认后将生成评审排名并进入公示。`)) return;
+            if (button) button.disabled = true;
+            try {
+                await api(`/api/lots/${state.lotId}/expert-review/confirm`, {
+                    method: "POST", body: { roundNo: view.roundNo }
+                });
+                await refreshDetail(false);
+                toast("专家评审已复核确认，评审结果与排名已生成。", "success");
+            } catch (e) {
+                if (button) button.disabled = false;
+                toast(e.message, "error");
+                await refreshDetail(false);
+            }
+            return;
+        }
+        if (action === "return-expert") {
+            const view = state.context.expertReview;
+            if (!view) return;
+            const reason = window.prompt("请输入退回重评原因（将开启下一轮独立评分）：");
+            if (reason === null) return;
+            if (!reason.trim()) { toast("退回原因不能为空", "error"); return; }
+            if (button) button.disabled = true;
+            try {
+                await api(`/api/lots/${state.lotId}/expert-review/${view.roundNo}/return`, {
+                    method: "POST", body: { reason: reason.trim() }
+                });
+                await refreshDetail(false);
+                toast("已退回，下一轮独立评分开始。", "success");
             } catch (e) {
                 if (button) button.disabled = false;
                 toast(e.message, "error");
@@ -807,6 +1348,15 @@
     async function submitBidForm(form) {
         if (state.submitting) return;
         const lotId = state.lotId;
+        const currentLot = state.detail && state.detail.lot;
+        if (currentLot && (currentLot.bidBondCents || 0) > 0) {
+            const activeBond = (state.context.bonds || []).some((bond) =>
+                bond.supplierOrgId === state.me.orgId && bond.status === "ACTIVE");
+            if (!activeBond) {
+                toast("请先完成并等待投标担保生效，再提交新的密封投标。", "error");
+                return;
+            }
+        }
         const priceRaw = $("#bid-price").value;
         const daysRaw = $("#bid-days").value.trim();
         const remark = $("#bid-remark").value;
@@ -875,13 +1425,132 @@
         }
     }
 
+    async function submitBondForm(event) {
+        event.preventDefault();
+        const lotId = state.lotId;
+        const bondType = $("#bond-type").value;
+        let validUntil = null;
+        if (bondType === "GUARANTEE") {
+            const raw = $("#bond-valid-until").value;
+            if (!raw) {
+                toast("银行保函必须填写晚于投标截止时间的有效期。", "error");
+                return;
+            }
+            try {
+                validUntil = localInputToInstant(raw);
+            } catch (e) {
+                toast(e.message, "error");
+                return;
+            }
+        }
+        const body = { bondType };
+        if (validUntil) body.validUntil = validUntil;
+        const submit = event.target.querySelector("button[type=submit]");
+        if (submit) submit.disabled = true;
+        try {
+            await api(`/api/lots/${lotId}/bonds`, { method: "POST", body });
+            await refreshDetail(false);
+            toast("担保申请已创建，请等待渠道验签回调生效。", "success");
+        } catch (e) {
+            toast(e.message, "error");
+            if (submit) submit.disabled = false;
+        }
+    }
+
+    async function submitObjectionForm(event) {
+        event.preventDefault();
+        const caseType = $("#objection-type").value;
+        const title = $("#objection-title").value.trim();
+        const content = $("#objection-content").value.trim();
+        if (title.length < 2 || title.length > 200) {
+            toast("标题需要 2 到 200 个字符。", "error");
+            return;
+        }
+        if (content.length < 5 || content.length > 2000) {
+            toast("具体内容需要 5 到 2000 个字符。", "error");
+            return;
+        }
+        const submit = event.target.querySelector("button[type=submit]");
+        if (submit) submit.disabled = true;
+        try {
+            await api(`/api/lots/${state.lotId}/objections`, {
+                method: "POST", body: { caseType, title, content }
+            });
+            await refreshDetail(false);
+            toast(caseType === "COMPLAINT" ? "投诉已提交监管，未决期间阻断定标。" : "异议已提交采购人，未决期间阻断定标。", "success");
+        } catch (e) {
+            toast(e.message, "error");
+            if (submit) submit.disabled = false;
+        }
+    }
+
+    async function submitExpertScoreForm(event) {
+        event.preventDefault();
+        const form = event.target;
+        const roundNo = Number(form.dataset.roundNo);
+        const inputs = Array.from(form.querySelectorAll(".expert-score-input"));
+        const scores = [];
+        for (const input of inputs) {
+            const raw = input.value.trim();
+            if (!/^\d{1,3}$/.test(raw) || Number(raw) < 0 || Number(raw) > 100) {
+                toast("每项评分必须是 0 到 100 的整数。", "error");
+                return;
+            }
+            scores.push({ bidId: Number(input.dataset.bidId), score: Number(raw) });
+        }
+        if (!scores.length) {
+            toast("没有可评分的有效投标。", "error");
+            return;
+        }
+        const submit = form.querySelector("button[type=submit]");
+        if (submit) submit.disabled = true;
+        try {
+            await api(`/api/lots/${state.lotId}/expert-scores`, {
+                method: "POST", body: { roundNo, scores }
+            });
+            await refreshDetail(false);
+            toast(`第 ${roundNo} 轮独立评分已提交，本轮不可修改。`, "success");
+        } catch (e) {
+            toast(e.message, "error");
+            if (submit) submit.disabled = false;
+        }
+    }
+
     // ------------------------------------------------------------ 草稿弹窗
-    function openDraftModal(lotId) {
+    async function ensureExpertUsers() {
+        if (state.expertUsers) return state.expertUsers;
+        try {
+            state.expertUsers = await api("/api/expert-users");
+        } catch (e) {
+            state.expertUsers = [];
+            toast(`加载专家库失败：${e.message}`, "error");
+        }
+        return state.expertUsers;
+    }
+
+    function renderDraftExpertPanel(selectedScorers, selectedReviewer) {
+        const experts = state.expertUsers || [];
+        const selectedIds = (selectedScorers || []).map(Number);
+        $("#draft-scorers").innerHTML = experts.map((expert) => `<label class="expert-check">
+            <input type="checkbox" class="draft-scorer" value="${expert.id}" ${selectedIds.includes(Number(expert.id)) ? "checked" : ""}>
+            <span>${esc(expert.displayName)}<small>${esc(expert.username)}</small></span>
+        </label>`).join("");
+        $("#draft-reviewer").innerHTML = `<option value="">请选择复核专家</option>`
+            + experts.map((expert) => `<option value="${expert.id}" ${Number(selectedReviewer) === Number(expert.id) ? "selected" : ""}>${esc(expert.displayName)} · ${esc(expert.username)}</option>`).join("");
+    }
+
+    function syncDraftExpertPanelVisibility() {
+        $("#draft-expert-panel").hidden = $("#draft-evaluation-rule").value !== "EXPERT_SCORE_V1";
+    }
+
+    async function openDraftModal(lotId) {
         const editing = !!lotId;
         $("#draft-form").reset();
         $("#draft-lot-id").value = lotId || "";
         $("#draft-title").textContent = editing ? "编辑采购项目草稿" : "新建采购项目";
         $("#draft-save").textContent = editing ? "保存草稿修改" : "保存草稿";
+        let selectedScorers = [];
+        let selectedReviewer = null;
         if (editing && state.detail) {
             const { lot, project } = state.detail;
             $("#draft-name").value = lot.name;
@@ -889,11 +1558,30 @@
             $("#draft-max-price").value = formatYuan(lot.maxPriceCents).replace(/,/g, "");
             $("#draft-deadline").value = toDateTimeLocalValue(lot.bidDeadline);
             $("#draft-publicity").value = lot.publicitySeconds;
+            $("#draft-evaluation-rule").value = lot.evaluationRule || "LOWEST_PRICE_V1";
+            $("#draft-bond").value = (lot.bidBondCents || 0) > 0
+                ? formatYuan(lot.bidBondCents).replace(/,/g, "") : "";
+            selectedScorers = lot.expertScorerIds || [];
+            selectedReviewer = lot.expertReviewerUserId || null;
         } else {
             const next = new Date(Date.now() + 10 * 60 * 1000);
             next.setSeconds(0, 0);
             $("#draft-deadline").value = toDateTimeLocalValue(next);
             $("#draft-publicity").value = 60;
+            $("#draft-evaluation-rule").value = "LOWEST_PRICE_V1";
+            $("#draft-bond").value = "";
+        }
+        if (state.me.role === "PURCHASER") {
+            await ensureExpertUsers();
+            if (!editing && !selectedScorers.length && state.expertUsers.length) {
+                const defaults = state.expertUsers.filter((expert) => /^expert\d+$/.test(expert.username))
+                    .slice(0, 3).map((expert) => expert.id);
+                if (defaults.length === 3) selectedScorers = defaults;
+                const reviewer = state.expertUsers.find((expert) => expert.username === "expert_reviewer");
+                if (reviewer) selectedReviewer = reviewer.id;
+            }
+            renderDraftExpertPanel(selectedScorers, selectedReviewer);
+            syncDraftExpertPanelVisibility();
         }
         state.modalOpen = true;
         setHidden("#draft-modal", false);
@@ -911,6 +1599,8 @@
         let maxPriceCents;
         let bidDeadline;
         let publicitySeconds;
+        let evaluationRule;
+        let bidBondCents;
         try {
             maxPriceCents = parseYuanToCents($("#draft-max-price").value);
             bidDeadline = localInputToInstant($("#draft-deadline").value);
@@ -918,6 +1608,12 @@
             if (!/^\d+$/.test(raw)) throw new Error("公示期必须是整数秒");
             publicitySeconds = Number(raw);
             if (publicitySeconds < 1 || publicitySeconds > 31536000) throw new Error("公示期必须在 1 秒到 365 天之间");
+            evaluationRule = $("#draft-evaluation-rule").value || "LOWEST_PRICE_V1";
+            const bondRaw = $("#draft-bond").value.trim();
+            bidBondCents = 0;
+            if (bondRaw !== "") {
+                bidBondCents = /^0+(\.0{1,2})?$/.test(bondRaw) ? 0 : parseYuanToCents(bondRaw);
+            }
         } catch (e) {
             toast(e.message, "error");
             return;
@@ -927,7 +1623,9 @@
             description: $("#draft-description").value,
             maxPriceCents,
             bidDeadline,
-            publicitySeconds
+            publicitySeconds,
+            evaluationRule,
+            bidBondCents
         };
         const saveButton = $("#draft-save");
         saveButton.disabled = true;
@@ -935,6 +1633,26 @@
             const detail = editingId
                 ? await api(`/api/lots/${editingId}`, { method: "PUT", body })
                 : await api("/api/lots", { method: "POST", body });
+            let latestDetail = detail;
+            let panelWarning = null;
+            if (evaluationRule === "EXPERT_SCORE_V1") {
+                const scorerIds = Array.from(document.querySelectorAll(".draft-scorer:checked"))
+                    .map((input) => Number(input.value));
+                const reviewerRaw = $("#draft-reviewer").value;
+                const reviewerId = reviewerRaw ? Number(reviewerRaw) : null;
+                if (scorerIds.length === 3 && reviewerId) {
+                    try {
+                        await api(`/api/lots/${detail.lot.id}/expert-panel`, {
+                            method: "PUT", body: { scorerUserIds: scorerIds, reviewerUserId: reviewerId }
+                        });
+                        latestDetail = await api(`/api/lots/${detail.lot.id}`);
+                    } catch (panelError) {
+                        panelWarning = panelError.message;
+                    }
+                } else {
+                    panelWarning = "请选择 3 名评分专家和 1 名与评分人不同的复核专家";
+                }
+            }
             closeDraftModal();
             if (!editingId) {
                 state.lotId = detail.lot.id;
@@ -945,8 +1663,12 @@
                 showError("#detail-error", "");
                 window.scrollTo({ top: 0, behavior: "smooth" });
             }
-            await applyDetail(detail);
-            toast(editingId ? "草稿已保存。" : "草稿已创建。确认信息后点击“发布招标”。", "success");
+            await applyDetail(latestDetail);
+            if (panelWarning) {
+                toast(`草稿已保存，但专家面板未配置：${panelWarning}`, "error");
+            } else {
+                toast(editingId ? "草稿已保存。" : "草稿已创建。确认信息后点击“发布招标”。", "success");
+            }
         } catch (e) {
             toast(e.message, "error");
         } finally {
@@ -959,7 +1681,7 @@
         window.setInterval(() => {
             if (document.hidden || state.view !== "detail" || !state.detail || state.refreshing || state.submitting || state.modalOpen) return;
             const active = document.activeElement;
-            if (active && active.closest && active.closest("#bid-form")) return;
+            if (active && active.closest && active.closest("#detail-content input, #detail-content textarea, #detail-content select")) return;
             const status = state.detail.lot.status;
             if (status === "DRAFT" || status === "ARCHIVED" || status === "FAILED") return;
             refreshDetail(false);
@@ -1033,13 +1755,72 @@
             if (button) handleAction(button.dataset.action, button);
         });
         $("#detail-content").addEventListener("submit", (event) => {
-            if (event.target && event.target.id === "bid-form") {
+            if (!event.target) return;
+            if (event.target.id === "bid-form") {
                 event.preventDefault();
                 submitBidForm(event.target);
+            } else if (event.target.id === "bond-form") {
+                submitBondForm(event);
+            } else if (event.target.id === "objection-form") {
+                submitObjectionForm(event);
+            } else if (event.target.id === "expert-score-form") {
+                submitExpertScoreForm(event);
             }
         });
 
         $("#draft-form").addEventListener("submit", saveDraftFromForm);
+        $("#draft-evaluation-rule").addEventListener("change", syncDraftExpertPanelVisibility);
+        $("#supervision-filter-form").addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const s = state.supervision;
+            try {
+                s.filters = {
+                    status: $("#sup-status").value,
+                    keyword: $("#sup-keyword").value.trim(),
+                    from: $("#sup-from").value ? localInputToInstant($("#sup-from").value) : "",
+                    to: $("#sup-to").value ? localInputToInstant($("#sup-to").value) : ""
+                };
+            } catch (e) {
+                toast(e.message, "error");
+                return;
+            }
+            s.page = 0;
+            await loadLots();
+        });
+        $("#sup-reset").addEventListener("click", async () => {
+            $("#supervision-filter-form").reset();
+            state.supervision.filters = { status: "", keyword: "", from: "", to: "" };
+            state.supervision.page = 0;
+            await loadLots();
+        });
+        $("#export-lots-btn").addEventListener("click", async () => {
+            try {
+                await downloadCsv("/api/supervision/lots/export.csv?" + supervisionQuery(), "supervision-lots.csv");
+                toast("标段台账 CSV 已导出。", "success");
+            } catch (e) {
+                toast(e.message, "error");
+            }
+        });
+        $("#export-audit-btn").addEventListener("click", async () => {
+            try {
+                await downloadCsv("/api/supervision/audit/export.csv", "supervision-audit.csv");
+                toast("审计日志 CSV 已导出。", "success");
+            } catch (e) {
+                toast(e.message, "error");
+            }
+        });
+        $("#sup-prev").addEventListener("click", async () => {
+            if (state.supervision.page <= 0) return;
+            state.supervision.page--;
+            await loadLots();
+        });
+        $("#sup-next").addEventListener("click", async () => {
+            const s = state.supervision;
+            if ((s.page + 1) * s.size >= s.total) return;
+            s.page++;
+            await loadLots();
+        });
+        $("#recon-submit").addEventListener("click", submitReconciliation);
         $("#draft-close").addEventListener("click", closeDraftModal);
         $("#draft-cancel").addEventListener("click", closeDraftModal);
         $("#draft-modal").addEventListener("click", (event) => {

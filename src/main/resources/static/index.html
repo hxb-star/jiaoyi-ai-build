@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
-    <title>小额采购交易系统 · 第一阶段</title>
+    <title>小额采购交易系统 · 第二阶段</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d5c4d'/%3E%3Ctext x='16' y='23' text-anchor='middle' font-size='20' fill='%23e4ad68' font-family='serif'%3E%E4%BA%A4%3C/text%3E%3C/svg%3E">
     <link rel="stylesheet" href="/styles.css">
 </head>
@@ -14,14 +14,14 @@
 <section id="login-screen" class="login-screen">
     <div class="login-visual">
         <div class="brand-mark">交</div>
-        <p class="eyebrow">JIAOYI · PHASE 01</p>
+        <p class="eyebrow">JIAOYI · PHASE 02</p>
         <h1>小额采购交易系统</h1>
-        <p class="login-tagline">一个地区、一条采购线、最低价自动评审。<br>把截止时间、密封投标与全程留痕做对。</p>
+        <p class="login-tagline">从密封投标到资金担保、公告异议与专家评审。<br>把截止时间、定标门与全程留痕做对。</p>
         <ul class="principles">
             <li><span>01</span> 截止前，报价只以密文存在</li>
             <li><span>02</span> 到点自动开标，重试不重复生效</li>
-            <li><span>03</span> 规则冻结，最低有效报价可复现</li>
-            <li><span>04</span> 每一步写入防篡改审计链</li>
+            <li><span>03</span> 担保走验签回调，异议真实阻断定标</li>
+            <li><span>04</span> 专家独立评分，复核确认后定标</li>
         </ul>
     </div>
     <div class="login-panel">
@@ -48,6 +48,10 @@
                     <button type="button" class="demo-account" data-user="supplier_b" data-pass="Supplier@12345">供应商乙 · supplier_b</button>
                     <button type="button" class="demo-account" data-user="supplier_c" data-pass="Supplier@12345">供应商丙 · supplier_c</button>
                     <button type="button" class="demo-account" data-user="supervisor" data-pass="Supervisor@12345">监管人员 · supervisor</button>
+                    <button type="button" class="demo-account" data-user="expert1" data-pass="Expert@12345">评分专家一 · expert1</button>
+                    <button type="button" class="demo-account" data-user="expert2" data-pass="Expert@12345">评分专家二 · expert2</button>
+                    <button type="button" class="demo-account" data-user="expert3" data-pass="Expert@12345">评分专家三 · expert3</button>
+                    <button type="button" class="demo-account" data-user="expert_reviewer" data-pass="Expert@12345">复核专家 · expert_reviewer</button>
                 </div>
                 <p class="demo-hint">仅用于本地演示（HTTP Basic + 演示密钥托管）；生产环境必须关闭演示数据并启用 HTTPS。</p>
             </div>
@@ -62,7 +66,7 @@
                 <span class="brand-mark small">交</span>
                 <span>
                     <strong>小额采购交易系统</strong>
-                    <small>第一阶段 · 最低价自动评审</small>
+                    <small>第二阶段 · 担保 · 公告异议 · 专家评审 · 监管</small>
                 </span>
             </button>
             <div class="topbar-right">
@@ -84,13 +88,60 @@
                 <div>
                     <p class="eyebrow">PROCUREMENT MARKETPLACE</p>
                     <h1>采购项目</h1>
-                    <p class="hero-copy">采购人发布小额采购项目，供应商在截止前提交密封报价。系统到点自动开标、按最低价规则评审，并进入候选人公示。</p>
+                    <p class="hero-copy">采购人发布小额采购项目，供应商按标段要求提交担保与密封报价。系统到点自动开标，按最低价或专家评分规则评审，并在公示无阻断后定标。</p>
                 </div>
                 <div class="hero-side">
-                    <div class="rule-chip"><span>当前评审规则</span><strong>LOWEST_PRICE_V1</strong></div>
+                    <div class="rule-chip"><span>可选评审规则</span><strong>LOWEST_PRICE_V1 / EXPERT_SCORE_V1</strong></div>
                     <button class="btn btn-primary" type="button" id="new-lot-btn" hidden>＋ 新建采购项目</button>
                 </div>
             </div>
+            <section id="supervisor-panel" class="supervisor-panel" hidden>
+                <div id="supervision-summary" class="summary-grid"></div>
+                <form id="supervision-filter-form" class="filter-bar" autocomplete="off">
+                    <label class="field"><span>状态</span>
+                        <select id="sup-status">
+                            <option value="">全部状态</option>
+                            <option value="DRAFT">草稿</option>
+                            <option value="PUBLISHED">投标中</option>
+                            <option value="OPENED">已开标</option>
+                            <option value="EXPERT_REVIEW">专家评审</option>
+                            <option value="EVALUATED">已评审</option>
+                            <option value="PUBLICITY">候选人公示</option>
+                            <option value="AWARDED">已定标</option>
+                            <option value="ARCHIVED">已归档</option>
+                            <option value="FAILED">流标 / 终止</option>
+                        </select>
+                    </label>
+                    <label class="field"><span>关键词</span>
+                        <input id="sup-keyword" type="search" maxlength="120" placeholder="项目编号 / 项目名 / 标段 / 采购人">
+                    </label>
+                    <label class="field"><span>创建时间起（本地）</span>
+                        <input id="sup-from" type="datetime-local" step="1">
+                    </label>
+                    <label class="field"><span>创建时间止（本地）</span>
+                        <input id="sup-to" type="datetime-local" step="1">
+                    </label>
+                    <div class="filter-actions">
+                        <button class="btn btn-primary btn-sm" type="submit">查询</button>
+                        <button class="btn btn-ghost btn-sm" type="button" id="sup-reset">重置</button>
+                        <button class="btn btn-outline btn-sm" type="button" id="export-lots-btn">导出标段 CSV</button>
+                        <button class="btn btn-outline btn-sm" type="button" id="export-audit-btn">导出审计 CSV</button>
+                    </div>
+                </form>
+                <div id="supervision-pager" class="pager" hidden>
+                    <button class="btn btn-ghost btn-sm" type="button" id="sup-prev">上一页</button>
+                    <span id="sup-page-info" class="muted"></span>
+                    <button class="btn btn-ghost btn-sm" type="button" id="sup-next">下一页</button>
+                </div>
+                <details class="recon-box">
+                    <summary>通道对账（提交 JSON 对账单批次）</summary>
+                    <textarea id="recon-json" rows="4" spellcheck="false" placeholder='{"channel":"PAY","asOf":"2026-12-19T12:00:00Z","lines":[{"orderNo":"FO-...","amountCents":50000,"status":"SUCCEEDED","externalTradeNo":"EXT-1"}]}'></textarea>
+                    <div class="filter-actions">
+                        <button class="btn btn-outline btn-sm" type="button" id="recon-submit">提交对账</button>
+                    </div>
+                    <div id="recon-result"></div>
+                </details>
+            </section>
             <div id="list-error" class="notice notice-error" hidden></div>
             <div id="lots" class="lots-grid"></div>
             <div id="empty-list" class="empty-state" hidden>
@@ -148,8 +199,29 @@
                 <input id="draft-deadline" type="datetime-local" step="1" required>
                 <small>截止时刻由服务端/数据库 UTC 时钟判定；到点后不再接受新的密封提交。</small>
             </label>
+            <label class="field">
+                <span>评审规则（发布后冻结）</span>
+                <select id="draft-evaluation-rule">
+                    <option value="LOWEST_PRICE_V1">最低价自动评审 · LOWEST_PRICE_V1</option>
+                    <option value="EXPERT_SCORE_V1">专家独立评分 · EXPERT_SCORE_V1</option>
+                </select>
+                <small>专家规则需要在下方选择 3 名评分专家和 1 名不参与评分的复核专家。</small>
+            </label>
+            <label class="field">
+                <span>投标担保金额（元，可空）</span>
+                <input id="draft-bond" type="text" inputmode="decimal" placeholder="0 或例如 500.00">
+                <small>0 表示不要求担保；大于 0 时供应商须先获得现金保证金或银行保函。</small>
+            </label>
+            <div id="draft-expert-panel" class="field field-full expert-panel-config" hidden>
+                <span>专家评审面板 <em>*</em></span>
+                <div id="draft-scorers" class="expert-picker"></div>
+                <label class="field"><span>复核专家（不参与评分）</span>
+                    <select id="draft-reviewer"></select>
+                </label>
+                <small>评分专家必须为 3 名不同启用专家；复核人必须与他们不同。</small>
+            </div>
             <div class="modal-foot field-full">
-                <p class="muted">评审规则固定为 <code>LOWEST_PRICE_V1</code>。发布后名称、限价、截止时间、公示期与规则全部冻结。</p>
+                <p class="muted">发布后名称、限价、截止时间、公示期、担保金额与评审规则全部冻结；专家评审标段发布前必须完成面板配置。</p>
                 <div class="modal-actions">
                     <button class="btn btn-ghost" type="button" id="draft-cancel">取消</button>
                     <button class="btn btn-primary" type="submit" id="draft-save">保存草稿</button>

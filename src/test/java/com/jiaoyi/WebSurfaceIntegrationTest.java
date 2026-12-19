@@ -1,10 +1,14 @@
 package com.jiaoyi;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.allOf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.MvcResult;
@@ -30,5 +34,27 @@ class WebSurfaceIntegrationTest extends IntegrationTestBase {
                 .contains("RSA-OAEP-256").contains("envelopeVersion").doesNotContain("PRIVATE KEY");
         mvc.perform(get("/api/lots")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/auth/me")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void phaseTwoSpaEntrypointsAndCallbackScriptArePresent() throws Exception {
+        mvc.perform(get("/index.html")).andExpect(status().isOk())
+                .andExpect(content().string(allOf(
+                        containsString("data-user=\"expert1\""),
+                        containsString("data-user=\"expert_reviewer\""),
+                        containsString("supervision-filter-form"),
+                        containsString("id=\"draft-evaluation-rule\""),
+                        containsString("id=\"draft-bond\""),
+                        containsString("id=\"draft-reviewer\""))));
+        mvc.perform(get("/app.js")).andExpect(status().isOk())
+                .andExpect(content().string(allOf(
+                        containsString("/api/public/announcements"),
+                        containsString("/api/supervision/lots"),
+                        containsString("expert-review"),
+                        containsString("bond-form"),
+                        containsString("objection-form"),
+                        containsString("supervision-filter-form"))));
+        org.assertj.core.api.Assertions.assertThat(Files.exists(Path.of("scripts/finance-callback.mjs")))
+                .isTrue();
     }
 }

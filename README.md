@@ -1,9 +1,9 @@
-# jiaoyi-ai-build · 小额采购交易系统（第一阶段）
+# jiaoyi-ai-build · 小额采购交易系统（第一、二阶段）
 
 一个地区、一条采购业务线、最低有效报价自动评审的电子招投标交易核心。  
 技术栈：**JDK 17 + Spring Boot 3.5.15 + MySQL + MyBatis-Plus 3.5.17 + Spring Security**，**不使用 Flyway/Liquibase**，不自动建表；业务时间以数据库 UTC 时钟为准。
 
-> 当前交付：第一阶段可运行 MVP。2026-12-19 数据访问已迁移到 MyBatis-Plus 3.5.17，并在本机完成 `mvn package`，**32 个自动化测试全部通过（真实 MySQL 5.7.30）**；Node WebCrypto 实机冒烟与无头 Edge 页面冒烟已于 2026-12-18 完成。截图见文末。
+> 当前交付：第一阶段密封最低价交易核心 + 第二阶段资金担保、公告异议、专家评审与监管查询导出。数据访问统一使用 MyBatis-Plus 3.5.17；数据库升级到 `V002__phase2.sql`。自动化测试使用真实 MySQL 5.7.30，测试结果见第 5 节。
 
 ## 1. 第一阶段做了什么
 
@@ -29,12 +29,14 @@
 - **公示与定标**：评审后自动进入候选人公示，`publicity_end_at = 公示开始时刻 + 标段公示秒数`。只有本项目所属采购人组织、且服务器时间到达公示截止后才可定标，只能授予评审产生的第一候选人；管理后台也不能改价改人。
 - **归档**：已定标或已流标可归档。归档生成包含项目、标段、开标记录、评审结果及归档前审计链头的 JSON 快照，并保存该 JSON 的 SHA-256；归档后业务操作全部被拒绝，重复归档返回原快照。
 - **审计**：所有关键动作写全局只追加哈希链（`audit_log` + `audit_chain`），序号连续、`entry_hash = SHA-256(seq, occurredAt, actor, action, entity, detailsJson, prev_hash)`；与业务写入同一事务提交或回滚。`GET /api/audit/verify` 可发现字段篡改、删除尾条、断链并给出断点序号。
-- **权限**：`PURCHASER`（采购人经办）、`SUPPLIER`（供应商经办）、`SUPERVISOR`（监管只读）。项目修改/发布/定标/归档归属采购人组织；投标归属供应商组织；供应商之间只能看自己的回执；审计明细只对项目采购人和监管开放。
+- **权限**：`PURCHASER`（采购人经办）、`SUPPLIER`（供应商经办）、`SUPERVISOR`（监管只读）、`EXPERT`（专家，由采购人在草稿阶段分配为评分人或复核人）。项目修改/发布/定标/归档归属采购人组织；投标与担保归属供应商组织；供应商之间只能看自己的回执与担保；审计明细只对项目采购人和监管开放。
 - **演示界面**：同源静态 SPA（原生 HTML/CSS/JS，无外部 CDN），带角色演示账号、草稿弹窗、WebCrypto 密封投标、自动刷新、开标/评审结果表、审计时间线、审计链校验。
 
-### 第一阶段明确不包含
+### 第一阶段未包含、第二阶段已补齐
 
-诚信和进度优先于功能数量，以下不在本次实现中：资金/保证金/保函、公告与异议投诉、专家评审、监管大屏、多地区复制、其他交易方式、附件对象存储/分片上传、CA 数字证书/电子签章/电子营业执照、企业 SSO、短信通知、合同管理。
+第二阶段补上了：投标担保（现金保证金/银行保函状态机与通道回调）、担保结算与监管对账、中标候选人与中标结果公告、公示期异议投诉对定标门的阻断、专家独立评分与复核、监管查询/总览/CSV 导出；同时把归档快照升级为 v2，包含新增的公告/担保/异议/专家数据。
+
+第二阶段明确不包含：真实银行/支付网络与真实保函、合同管理、纪检调查与附件材料、多维度加权评分引擎、附件对象存储/分片上传、CA 数字证书/电子签章、企业 SSO、短信通知、多地区复制。
 
 另外三条安全限制必须在上生产前解决：
 
@@ -60,7 +62,7 @@ cd C:\java\workspace\AICoding\jiaoyi-ai-build
 # 1) 确认本机 3306 的 MySQL 服务正在运行（Windows 服务名 mysql）
 Get-Service mysql
 
-# 2) 运行自动化测试（真实 MySQL 测试库 jiaoyi_ai_test；32 tests）
+# 2) 运行自动化测试（真实 MySQL 测试库 jiaoyi_ai_test；58 tests）
 mvn test
 
 # 3) 启动应用（默认 8080）。也可 mvn -DskipTests package 后 java -jar target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar
@@ -73,7 +75,7 @@ mvn spring-boot:run
 
 ### 使用你自己的 MySQL
 
-默认配置已指向 `127.0.0.1:3306`。在全新的 MySQL 上部署时，先按版本顺序执行 `src/main/resources/db/schema/V*.sql`（当前只有 `V001__init.sql`，幂等、可重复执行建表部分；**无 Flyway、无 Liquibase、无应用自动建表**）并给应用账号授予 `jiaoyi_ai` / `jiaoyi_ai_test` 的权限，然后按需通过环境变量覆盖：
+默认配置已指向 `127.0.0.1:3306`。在全新的 MySQL 上部署时，先按版本顺序执行 `src/main/resources/db/schema/V001__init.sql`、`V002__phase2.sql`（均幂等、可重复执行建表部分；**无 Flyway、无 Liquibase、无应用自动建表**）并给应用账号授予 `jiaoyi_ai` / `jiaoyi_ai_test` 的权限，然后按需通过环境变量覆盖：
 
 ```
 JIAOYI_DB_URL=jdbc:mysql://127.0.0.1:3306/jiaoyi_ai?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true
@@ -81,6 +83,7 @@ JIAOYI_DB_USER=...
 JIAOYI_DB_PASSWORD=...
 JIAOYI_DEMO_ENABLED=true          # 生产必须 false；演示数据初始化会创建以下演示账号
 JIAOYI_SEAL_PRIVATE_KEY_PATH=...  # 生产用外部托管的私钥文件/KMS，禁止把私钥提交仓库
+JIAOYI_FINANCE_CALLBACK_SECRET=... # 担保通道回调 HMAC 共享密钥；默认值仅用于本地演示
 ```
 
 本地验证时也可以直接以 `java -jar target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar --server.port=18080` 启动，然后 `node scripts\smoke-live.mjs http://127.0.0.1:18080` 做真实自动流程冒烟（Node 18+，会等待真实截止时间约 12 秒）。
@@ -96,16 +99,25 @@ JIAOYI_SEAL_PRIVATE_KEY_PATH=...  # 生产用外部托管的私钥文件/KMS，�
 | 供应商乙 | `supplier_b` | `Supplier@12345` | 乙供应商有限公司 |
 | 供应商丙 | `supplier_c` | `Supplier@12345` | 丙供应商有限公司 |
 | 监管（只读） | `supervisor` | `Supervisor@12345` | 示例监管单位 |
+| 评分专家一/二/三 | `expert1` / `expert2` / `expert3` | `Expert@12345` | 示例评审专家库 |
+| 复核专家 | `expert_reviewer` | `Expert@12345` | 示例评审专家库 |
 
 ### 三分钟走一遍
 
 1. `buyer` 登录 → 新建采购项目 → 填名称、最高限价（元）、公示期（可先填 5–10 秒）、截止时间（本地时间，至少留出几十秒）→ 保存草稿 → 发布招标。
 
-    (项目里的公示期，是自动评审产生第一中标候选人之后、采购人正式定标之前的“中标候选人公示等待期”, 它模拟招投标中的候选人公示监督环节。但当前 MVP 只实现了“公开候选人 + 时间门槛”，尚未实现异议投诉及其对定标的阻断)
+    （项目里的公示期，是自动评审产生第一中标候选人之后、采购人正式定标之前的“中标候选人公示等待期”。第二阶段起，公示期内的未决/成立异议投诉会真实阻断定标。）
 2. 换浏览器隐私窗口或无痕窗口分别用 `supplier_a`、`supplier_b`、`supplier_c` 登录 → 打开项目 → 在“提交密封投标”填写报价（比如 8500、8000、12000；最高限价 10000）→ 点击“加密并提交密封投标”。`supplier_a` 可再提交一次 8300，页面显示版本 v2，旧版本保留但不参与开标。开标前页面和接口都看不到任何人报价。
 3. 回到 `buyer` 窗口，到点后点击“刷新状态”（或等页面轮询）：应看到自动开标记录、评审结果（甲 8300 为第一中标候选人、丙 12000 超过最高限价无效）、候选人公示。
 4. 公示期未满时按钮是“公示期未满”；期满后变为可点击的“公示期满 · 确认定标”。点击定标 → 点击归档 → 查看归档快照 SHA-256、审计时间线和“全局审计链有效”。
-5. 用 `supervisor` 登录可查看审计时间线并校验全局审计链；不能创建、投标、定标或归档。
+5. 用 `supervisor` 登录可查看总览、按状态/关键词/时间筛选标段、导出 CSV、提交通道对账，并查看审计时间线与校验全局审计链；不能创建、投标、定标或归档。
+
+第二阶段演示补充：
+
+1. **担保**：新建草稿时填投标担保金额（元）> 0 并发布 → 供应商打开标段，在“投标担保与结算”中申请现金保证金/银行保函 → 用 `scripts/finance-callback.mjs` 发送签名的 `ORDER_SUCCEEDED` 回调，或由真实通道按同样 Hmac 规范回调 → 刷新页面看到担保“已生效”后才能提交新的密封投标。定标后落标人的退还/解除单自动生成；`AWARDED` 后归档前采购人可没收中标担保；归档前未没收则归档自动生成中标人的退还/解除单。
+2. **专家评审**：新建草稿选择评审规则 `EXPERT_SCORE_V1`，在专家面板确认 3 名评分专家 + 1 名复核人 → 发布、供应商投标、到期自动进入“专家评审” → 分别用 `expert1`、`expert2`、`expert3` 在任务面板提交独立评分 → 用 `expert_reviewer` 查看全部评分后确认或退回；确认后才生成排名、候选人和公示。
+3. **公告与异议**：公示开始后页面显示候选人公告，供应商可在公示期提交异议/投诉；案件未决或成立时采购人的定标按钮被禁用；采购人处理异议/监管处理投诉为“驳回”后解除阻断，认定“成立”后只能终止采购并归档。
+4. **对账**：监管在列表页展开“通道对账”，提交 `channel/asOf/lines` JSON 或调用 `POST /api/finance/reconciliations`，查看匹配、金额不符、状态不符、仅内部、仅外部五类差异。
 
 > 浏览器 WebCrypto 只在安全上下文可用：请走 `http://127.0.0.1`/`http://localhost` 或 HTTPS，不要用局域网明文 IP 的 HTTP。
 
@@ -199,6 +211,44 @@ UTC（协调世界时）是全球统一的时间参考系。**UTC 时间点**是
 
 归档事务在生成快照前先锁住全局审计链头并持有到提交，因此快照里的 `auditHeadHash` 是紧接着的 `LOT_ARCHIVED` 事件的直接前驱，不会被其他标段的并发审计插入其间。
 
+### 3.8 资金与保函（第二阶段）
+
+- 标段扩展表 `lot_extension.bid_bond_cents` 冻结担保要求，缺省 0；发布后不能修改。供应商只能按标段要求金额申请 `CASH`（现金保证金，`PAY` 通道）或 `GUARANTEE`（银行保函，`BANK` 通道），不能自定金额。
+- 担保状态机：`PENDING`（待生效）→ `ACTIVE`（已生效）→ `RELEASED`（已退还/解除）或 `FORFEITED`（已没收）；激活失败进入 `FAILED`。投标新写入要求 `ACTIVE` 且未过期的担保；相同 `Idempotency-Key` + 相同信封的既有回执重放仍先返回原回执，不受后来担保已退还影响。
+- 回调地址为 `POST /api/finance/callbacks/{PAY|BANK}`，需要 `X-Finance-Event-Id`、`X-Finance-Timestamp`（Unix 秒）、`X-Finance-Signature`。签名原文是 `timestamp + "\n" + channel + "\n" + eventId + "\n" + rawBody` 的 HMAC-SHA256 小写 hex；密钥为 `app.finance.callback-secret`（环境变量 `JIAOYI_FINANCE_CALLBACK_SECRET`），默认值仅供本地演示。新事件要求时间戳在 300 秒内；同一渠道同一事件 ID 的相同原文原样重放首次保存的状态码与响应体，不重复改状态、不重复写审计；同事件不同原文返回 409。
+- 结算：定标后自动为未中标且 `ACTIVE` 的担保创建 `REFUND`/`RELEASE` 订单；归档前为剩余 `ACTIVE` 担保创建同类订单；`AWARDED` 后归档前采购人可对中标担保发起 `FORFEIT`。`LifecycleWorker` 每轮追加补偿 `settleTerminalLots()`，处理归档后才到达的激活回调及失败的结算重试。数据库用 `finance_order.pending_guard` 生成列唯一索引保证一笔担保至多一笔 `PENDING` 结算单。
+- 对账：`POST /api/finance/reconciliations`（仅监管）提交 `channel`、`asOf`、`lines[{orderNo,amountCents,status,externalTradeNo,occurredAt}]`，按 `orderNo` 匹配并分类为 `MATCHED`、`AMOUNT_MISMATCH`、`STATUS_MISMATCH`、`INTERNAL_ONLY`、`EXTERNAL_ONLY`；金额不一致优先于状态不一致，重复订单号整批拒绝。批次保存汇总和逐笔 JSON，`GET /api/finance/reconciliations/{id}` 回读。
+- 本地手动模拟通道回调：
+
+  ```powershell
+  # baseUrl、通道、订单号、金额（分）、事件类型、外部流水号
+  node scripts\finance-callback.mjs http://127.0.0.1:8080 PAY FO-你的订单号 50000 ORDER_SUCCEEDED EXT-001
+  ```
+
+  该脚本从 `JIAOYI_FINANCE_CALLBACK_SECRET` 读取共享密钥（未设置时使用默认本地演示值），不会把密钥发送到浏览器。
+
+### 3.9 公告、异议与投诉（第二阶段）
+
+- 候选人公示开始时同事务生成 `CANDIDATE_PUBLICITY` 公告；定标时生成 `AWARD_RESULT` 公告。公开查询 `GET /api/public/announcements` 无需登录，只返回公告快照正文。
+- 参与本标段投标的供应商可在 `PUBLICITY` 且公示期未终止前提交 `OBJECTION`（采购人处理）或 `COMPLAINT`（监管处理）；案件提交、处理都与定标一起先锁标段行。案件 `OPEN` 或 `UPHELD` 计入定标阻断，`awardable` 返回 false，`award` 返回 409 `AWARD_BLOCKED_BY_OBJECTION`；只有 `REJECTED` 解除阻断。
+- 存在 `UPHELD` 案件时采购人只能 `POST /api/lots/{id}/terminate` 终止采购进入 `FAILED`，同事务为所有 `ACTIVE` 担保创建退还/解除订单，再归档；不能直接定标，其他状态下也不能终止。
+
+### 3.10 专家独立评分与复核（第二阶段）
+
+- 可选规则 `EXPERT_SCORE_V1`；采购人在 `DRAFT` 通过 `PUT /api/lots/{id}/expert-panel` 指定 3 名不同启用 `EXPERT` 评分专家和 1 名与他们不同的复核专家，发布时再次核验；缺面板不允许发布。`GET /api/expert-users` 返回启用专家列表。
+- worker 在 `OPENED` 按规则分流：专家标段进入 `EXPERT_REVIEW`（第一轮 `PENDING`），无有效投标则流标；最低价标段保持原 `OPENED → EVALUATED/FAILED` 路径。
+- 每名评分专家对全部有效投标提交一次 0–100 整数分；不能缺少/重复/对无效投标评分；本轮提交不可修改。评分专家始终只能看自己的 `myScores`，`allScores` 固定为 null。3 人全部提交后进入 `READY`；复核人可 `return`（原轮保留、产生下一轮 `PENDING`）或 `confirm`（按总分、报价、提交时间、投标 ID 生成 `evaluation_result` 与候选人）。审计 `EXPERT_SCORES_SUBMITTED` 只记录轮次/专家/数量，不记原始分值。
+
+### 3.11 监管查询与导出（第二阶段）
+
+- 仅 `SUPERVISOR` 可访问 `GET /api/supervision/summary`、`GET /api/supervision/lots?status=&keyword=&from=&to=&page=&size=`、`GET /api/supervision/lots/export.csv`、`GET /api/supervision/audit/export.csv`。列表按标段创建时间 UTC 闭区间筛选，`size` 上限 100。
+- 标段 CSV 与审计 CSV 均带 UTF-8 BOM、CRLF 行尾，正确转义逗号/双引号/换行，对以 `=`、`+`、`-`、`@`、制表符或回车开头的单元格前置单引号防公式注入。
+
+### 3.12 归档快照 v2 与阶段边界
+
+- 归档快照版本为 `2`，新增 `announcements`、`financeBonds`、`financeOrders`、`objectionCases`、`expertReviews`、`expertScores`；摘要仍按持久化 JSON 原文字节 SHA-256 计算。快照是“归档时点”版本：交易主数据不可修改，但归档后到达的担保/订单回调仍会更新担保与订单并追加全局审计。
+- 担保通道、专家评审与对账在本阶段是真实数据库状态机 + 签名回调/外部对账单模拟，不连接真实银行或支付机构；专家评分规则为固定单值 0–100 总分，不包含多维度权重配置。
+
 ## 4. API 速览
 
 所有业务 API 需 HTTP Basic；错误响应 `{code,message}`，HTTP 状态 400/401/403/404/409/500。
@@ -218,6 +268,24 @@ UTC（协调世界时）是全球统一的时间参考系。**UTC 时间点**是
 | `POST /api/lots/{id}/bids`，请求头 `Idempotency-Key` | 供应商 | 提交/替换密封投标，返回回执 |
 | `POST /api/lots/{id}/bids/withdraw` | 供应商 | 截止前撤回当前投标 |
 | `GET /api/audit/verify` | 采购人/监管 | 校验全局审计链 |
+| `POST /api/lots/{id}/bonds` | 供应商 | 申请现金保证金/银行保函（金额取标段要求） |
+| `GET /api/lots/{id}/bonds` | 供应商本人/采购人本人/监管 | 查询担保与订单状态 |
+| `POST /api/lots/{id}/bonds/{bondId}/forfeit` | 采购人本人 | `AWARDED` 后、归档前对中标担保发起没收 |
+| `POST /api/finance/callbacks/{PAY\|BANK}` | 公开，Hmac 验签 | 担保生效/退款/解除/没收回调，事件幂等 |
+| `POST /api/finance/reconciliations`、`GET .../{id}` | 监管 | 导入对账批次 / 回读批次 |
+| `GET /api/public/announcements`、`GET .../{id}` | 公开 | 候选人公示与中标结果公告 |
+| `GET /api/lots/{id}/objections` | 监管/项目采购人/提交供应商 | 异议投诉列表 |
+| `POST /api/lots/{id}/objections` | 参与投标的供应商 | 公示期提交异议或投诉 |
+| `POST /api/objections/{caseId}/decision` | 异议：项目采购人；投诉：监管 | 驳回或认定成立 |
+| `POST /api/lots/{id}/terminate` | 项目采购人 | 存在成立案件时终止采购进入流标 |
+| `GET /api/expert-users` | 采购人/监管 | 启用专家库 |
+| `PUT /api/lots/{id}/expert-panel` | 采购人本人 | 仅草稿配置 3 名评分 + 1 名复核专家 |
+| `GET /api/lots/{id}/expert-review` | 分配专家/监管/项目采购人 | 评审轮次、进度与按角色可见的评分 |
+| `POST /api/lots/{id}/expert-scores` | 分配评分专家 | 一次性提交本轮全部有效投标评分 |
+| `POST /api/lots/{id}/expert-review/{roundNo}/return` | 复核专家 | `READY` 轮退回并开启下一轮 |
+| `POST /api/lots/{id}/expert-review/confirm` | 复核专家 | `READY` 轮确认并产生评审结果 |
+| `GET /api/supervision/summary`、`GET .../lots` | 监管 | 总览与组合查询分页 |
+| `GET /api/supervision/lots/export.csv`、`GET .../audit/export.csv` | 监管 | 导出标段台账 / 审计日志 CSV |
 
 示例（较完整的真实流程脚本）：`scripts/smoke-live.mjs`，已经用 Node 的 WebCrypto 与运行中的应用验证通过，包含：4 次密封提交（A 两版）、开标前响应无价格、真实到点自动开标/评审/公示、提前定标 409、期满定标、归档、监管校验审计链。
 
@@ -229,7 +297,7 @@ UTC（协调世界时）是全球统一的时间参考系。**UTC 时间点**是
 mvn test
 ```
 
-2026-12-19 本机 `mvn package` 结果：**Tests run: 32, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS**，并产出可执行 `target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar`。新增的 4 个测试覆盖 MyBatis-Plus Mapper 装配、生产组件不直接依赖 `JdbcTemplate`、数据库 UTC 时钟读取以及演示数据幂等初始化。
+2026-12-19 本机 `mvn test` 结果：**Tests run: 58, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS**（真实 MySQL 5.7.30）。`mvn -DskipTests package` 产出可执行 `target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar`。第一阶段 32 个用例全部保留并与新用例一起通过。
 
 | 测试类 | 数量 | 验证点 |
 |---|---:|---|
@@ -243,12 +311,30 @@ mvn test
 | `EdgeCasesIntegrationTest` | 3 | 撤回→重提版本；篡改密文在开标记无效而不阻塞他人；只有撤回投标导致 FAILED 且可归档不可定标 |
 | `AuditTamperIntegrationTest` | 3 | 改字段、删除尾条、重算本条哈希都会断链并被定位 |
 | `AuditConcurrencyIntegrationTest` | 1 | 另一事务持续追加审计的同时反复校验，不再因 READ COMMITTED 下两次读的间隙误报断链（`verify()` 使用 REPEATABLE_READ 一致性快照） |
-| `WebSurfaceIntegrationTest` | 2 | 静态 SPA 可公网读取（无需登录）、不存在静态资源返回 404 非 500；公钥不含私钥；业务 API 未登录 401 |
+| `WebSurfaceIntegrationTest` | 3 | 静态 SPA 可公网读取、不存在静态资源 404；公钥不含私钥；业务 API 未登录 401；第二阶段 SPA 入口与回调脚本存在 |
+
+第二阶段新增用例：
+
+| 测试类 | 数量 | 验证点 |
+|---|---:|---|
+| `Phase2FoundationTest` | 2 | V002 九张表存在；EXPERT 角色、EXPERT_REVIEW 状态与披露边界 |
+| `FinanceSignatureTest` | 1 | 回调 HMAC 稳定、任一字段/密钥篡改验签失败 |
+| `FinanceBondIntegrationTest` | 4 | 担保申请/投标准入、幂等回执不误伤、保函有效期、验签/时间窗、事件重放与冲突、失败激活不可投、终态不被迟到失败反转 |
+| `FinanceSettlementIntegrationTest` | 3 | 定标退还落标、没收窗口、归档退还、失败补偿与并发唯一、归档后迟到激活仍可结算 |
+| `FinanceReconciliationIntegrationTest` | 2 | 五类对账结果、金额优先、重复行拒绝、权限、未来订单排除 |
+| `ObjectionAwardGateIntegrationTest` | 3 | 公示期案件阻断定标、驳回解除、成立后只能终止并触发担保退款、角色/投标人/时间边界 |
+| `AnnouncementIntegrationTest` | 1 | 候选人/中标公告只在提交后公开、无泄露字段、草稿不生成 |
+| `ExpertScoreRankerTest` | 2 | 总分→报价→提交时间→投标 ID 的稳定排序 |
+| `ExpertReviewIntegrationTest` | 2 | 面板校验、独立评分可见性、覆盖/范围/重复提交、复核退回新轮、确认排名、重复确认防重 |
+| `CsvWriterTest` | 2 | CSV 转义、BOM/CRLF、公式注入前缀防护 |
+| `SupervisionIntegrationTest` | 3 | 监管总览/筛选/分页/权限、CSV 导出安全、归档快照 v2 字段与摘要 |
 
 除自动化测试外，本次还做了两项实机验证（日志在 `.local/`，已被 git 忽略）：
 
 - **Node WebCrypto 冒烟**：`node scripts/smoke-live.mjs http://127.0.0.1:18080` → `SMOKE OK — archived lot #1`；打印的最低报价胜出、超限无效、真实定时状态变化、提前定标 409、归档快照 SHA-256 和全局审计有效。
 - **无头 Edge 页面冒烟**：用 Playwright Core 驱动本机 Edge，实际点击登录、新建草稿、发布、三个供应商无痕上下文 WebCrypto 投标（A 两版）、等待自动流程、在公示期满后定标、归档、查看审计时间线和全局校验，输出 `UI SMOKE OK` 且无页面错误或非预期控制台错误。
+
+第二阶段在 2026-12-19 又用真实打包应用（18080 端口、本机 MySQL）复验：原有 `UI SMOKE OK` 仍然通过；新增无头 Edge 点击脚本覆盖专家面板创建、两名供应商投标、三名专家独立评分、复核确认、采购人驳回异议后定标、监管筛选/CSV 下载/对账，以及现金担保申请→验签回调→担保生效后投标→银行保函申请；两次均无页面/控制台错误，输出 `PHASE2 UI SMOKE OK`、`PHASE2 FINANCE UI SMOKE OK`。`scripts/finance-callback.mjs` 亦对真实待处理银行保函订单返回 200 且担保 `ACTIVE`。
 
 ## 6. 目录结构
 
@@ -257,11 +343,14 @@ jiaoyi-ai-build/
 ├─ pom.xml                               JDK 17 / Spring Boot 3.5.15 / MyBatis-Plus 3.5.17 / MySQL Connector/J 8.0.33
 ├─ README.md
 ├─ docs/
-│  ├─ superpowers/plans/2026-12-18-phase1-mvp.md   实现计划与验收范围
+│  ├─ superpowers/plans/2026-12-18-phase1-mvp.md   第一阶段实现计划
+│  ├─ superpowers/plans/2026-12-19-phase2-governance.md  第二阶段实现计划
+│  ├─ superpowers/specs/2026-12-19-phase2-governance-design.md  第二阶段设计
 │  └─ screenshots/                      无头 Edge 实机截图（登录、密封、公示结果、归档审计）
 ├─ scripts/
 │  ├─ local-mysql.ps1                   可选：项目隔离 MySQL（3307）启停 + 幂等执行版本化 SQL
-│  └─ smoke-live.mjs                    真实服务 + Node WebCrypto 端到端冒烟
+│  ├─ smoke-live.mjs                    真实服务 + Node WebCrypto 端到端冒烟
+│  └─ finance-callback.mjs              本地生成 Hmac 签名担保回调（密钥只从环境变量读取）
 └─ src/
    ├─ main/java/com/jiaoyi/
    │  ├─ common/                        TimeSource（DbTimeSource）、异常/错误响应、哈希
@@ -270,13 +359,18 @@ jiaoyi-ai-build/
    │  ├─ project/ lot/                  项目草稿/发布、标段状态与行锁 SQL
    │  ├─ bid/                           WebCrypto 兼容信封加解密、载荷校验、BidService 幂等提交/撤回
    │  ├─ opening/ evaluation/           开标、最低价纯函数评审、结果持久化
+   │  ├─ finance/                       担保状态机、回调验签幂等、结算补偿、对账
+   │  ├─ announcement/ objection/       公告快照、异议投诉与定标阻断
+   │  ├─ expert/                        专家面板、独立评分、复核退回与排名
+   │  ├─ supervision/                   监管查询统计与安全 CSV 导出
    │  ├─ lifecycle/ archive/            公示、定标、自动 worker、归档快照
    │  ├─ audit/                         append-only SHA-256 哈希链
    │  ├─ persistence/                   MyBatis-Plus 实体、BaseMapper、显式 SQL Mapper 与 UTC 时间类型处理器
    │  └─ web/                           REST 控制器、DTO、角色化查询投影
    ├─ main/resources/
    │  ├─ application.yml                端口 8080、DB/演示/密钥/任务配置
-   │  ├─ db/schema/V001__init.sql       全部表结构（MySQL 5.7+、无迁移框架）
+   │  ├─ db/schema/V001__init.sql       第一阶段表结构
+   │  ├─ db/schema/V002__phase2.sql     第二阶段新增九张表（含唯一约束生成列）
    │  └─ static/                        index.html、app.js、styles.css（无外部 CDN）
    └─ test/
       ├─ resources/application-test.yml 测试库、测试 profile 幂等执行同一 SQL 脚本、禁用调度与演示数据
@@ -285,7 +379,7 @@ jiaoyi-ai-build/
 
 ## 7. 数据库与运维约束
 
-- **不使用 Flyway/Liquibase**。变更做法：新增 `src/main/resources/db/schema/V002__desc.sql` 等纯 SQL，先评审、在测试库演练、由 DBA/发布流程按版本顺序执行并留执行记录；生产 `spring.sql.init.mode=never`，应用不自动建表/改表。测试 profile 仅为了让 32 个自动化测试自初始化，使用同一份 `V001__init.sql` 幂等执行。
+- **不使用 Flyway/Liquibase**。变更做法：新增 `src/main/resources/db/schema/V002__phase2.sql` 等纯 SQL，先评审、在测试库演练、由 DBA/发布流程按版本顺序执行并留执行记录；生产 `spring.sql.init.mode=never`，应用不自动建表/改表。测试 profile 为让 58 个自动化测试自初始化，按顺序幂等执行 `V001__init.sql`、`V002__phase2.sql`。
 - 金额一律 `BIGINT` 分；时间一律 UTC `DATETIME(3)`，JVM 用 `Instant`/UTC `LocalDateTime`；JDBC 连接 `serverTimezone=UTC`，MyBatis-Plus 通过 `UtcInstantTypeHandler` 按 UTC 读写时间。
 - 关键 SQL 的兼容性：使用 `LOCK IN SHARE MODE`（5.7/8.0 均支持）、`ON DUPLICATE KEY UPDATE`、普通 `FOR UPDATE`，**未使用** `SKIP LOCKED` 或窗口函数。测试机器 MySQL 5.7.30；生产推荐 MySQL 8.0。
 - 生产建议：独立运行时数据库账号只授予业务所需权限（审计日志只 `SELECT, INSERT`）；开启备份/PITR；把定时任务告警接入监控；HTTPS 终止与 WAF；限制上传/请求大小；日志脱敏（当前未记录请求体，报价明文从不到服务端直到开标内存处理）。
@@ -295,7 +389,7 @@ jiaoyi-ai-build/
 
 按之前定的节奏：**先打牢这条线，再扩能力**。
 
-1. 资金与保函（保证金/保函状态机、回调验签幂等、对账）；公告与异议投诉（公示期异议对定标门的影响）；专家评审（独立评分/复核）；监管查询与导出。
+1. 第二阶段已完成：资金与保函（保证金/保函状态机、回调验签幂等、对账）；公告与异议投诉（公示期异议对定标门的影响）；专家评审（独立评分/复核）；监管查询与导出。后续需替换真实银行/支付通道并接入独立密钥托管、电子签章与统一身份。
 2. 附件招标文件/投标文件：对象存储（先选型：托管 OSS、Ceph RGW、SeaweedFS 等），预签名分片直传、加密信封同时封装对象密钥、临时区/隔离扫描/正式区对象锁；不要把大文件留在数据库或本地磁盘。
 3. 企业身份、CA、电子签章、可信时间戳；独立密钥托管；配置/规则管理与审计锚定。
 4. 多地区部署（同一代码+配置/规则版本，区域单元隔离）与其他交易方式、规则引擎化受控规则（只用在适合且可冻结可复算的部分）。
