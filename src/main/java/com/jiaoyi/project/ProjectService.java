@@ -19,7 +19,9 @@ import com.jiaoyi.auth.CurrentUser;
 import com.jiaoyi.auth.Role;
 import com.jiaoyi.common.ApiException;
 import com.jiaoyi.common.TimeSource;
+import com.jiaoyi.evaluation.EvaluationRules;
 import com.jiaoyi.evaluation.LowestPriceEvaluator;
+import com.jiaoyi.lot.LotExtensionRepository;
 import com.jiaoyi.lot.LotRepository;
 import com.jiaoyi.lot.LotStatus;
 import com.jiaoyi.lot.TenderLot;
@@ -36,14 +38,17 @@ public class ProjectService {
 
     private final ProjectRepository projects;
     private final LotRepository lots;
+    private final LotExtensionRepository extensions;
     private final AuditService audit;
     private final TimeSource timeSource;
     private final String regionCode;
 
-    public ProjectService(ProjectRepository projects, LotRepository lots, AuditService audit,
+    public ProjectService(ProjectRepository projects, LotRepository lots, LotExtensionRepository extensions,
+                          AuditService audit,
                           TimeSource timeSource, @Value("${app.region-code}") String regionCode) {
         this.projects = projects;
         this.lots = lots;
+        this.extensions = extensions;
         this.audit = audit;
         this.timeSource = timeSource;
         this.regionCode = regionCode;
@@ -61,7 +66,8 @@ public class ProjectService {
         long projectId = projects.insert(projectNo, regionCode, draft.name(), draft.description(),
                 actor.orgId(), actor.id(), now);
         long lotId = lots.insert(projectId, "01", draft.name(), draft.maxPriceCents(), draft.bidDeadline(),
-                draft.publicitySeconds(), LowestPriceEvaluator.RULE_CODE, now);
+                draft.publicitySeconds(), draft.evaluationRule(), now);
+        extensions.saveDraftBondCents(lotId, draft.bidBondCents(), now);
 
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("projectId", projectId);
@@ -71,7 +77,8 @@ public class ProjectService {
         details.put("maxPriceCents", draft.maxPriceCents());
         details.put("bidDeadline", draft.bidDeadline().toString());
         details.put("publicitySeconds", draft.publicitySeconds());
-        details.put("evaluationRule", LowestPriceEvaluator.RULE_CODE);
+        details.put("evaluationRule", draft.evaluationRule());
+        details.put("bidBondCents", draft.bidBondCents());
         audit.append(lotId, Actor.of(actor), "PROJECT_CREATED", details);
         return lotId;
     }
@@ -92,15 +99,17 @@ public class ProjectService {
             throw new IllegalStateException("更新项目草稿失败");
         }
         if (lots.updateDraft(lotId, draft.name(), draft.maxPriceCents(), draft.bidDeadline(),
-                draft.publicitySeconds(), LowestPriceEvaluator.RULE_CODE, now) != 1) {
+                draft.publicitySeconds(), draft.evaluationRule(), now) != 1) {
             throw ApiException.conflict("CONCURRENT_STATE_CHANGE", "标段状态已变化，请刷新后重试");
         }
+        extensions.saveDraftBondCents(lotId, draft.bidBondCents(), now);
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("name", draft.name());
         details.put("maxPriceCents", draft.maxPriceCents());
         details.put("bidDeadline", draft.bidDeadline().toString());
         details.put("publicitySeconds", draft.publicitySeconds());
-        details.put("evaluationRule", LowestPriceEvaluator.RULE_CODE);
+        details.put("evaluationRule", draft.evaluationRule());
+        details.put("bidBondCents", draft.bidBondCents());
         audit.append(lotId, Actor.of(actor), "DRAFT_UPDATED", details);
     }
 
@@ -155,11 +164,20 @@ public class ProjectService {
                 || command.publicitySeconds() > 365L * 24 * 3600) {
             throw ApiException.badRequest("VALIDATION_ERROR", "公示期必须在 1 秒到 365 天之间");
         }
+        String evaluationRule = command.evaluationRule() == null || command.evaluationRule().isBlank()
+                ? LowestPriceEvaluator.RULE_CODE : command.evaluationRule().trim();
+        if (!EvaluationRules.isSupported(evaluationRule)) {
+            throw ApiException.badRequest("VALIDATION_ERROR", "不支持的评审规则：" + evaluationRule);
+        }
+        long bidBondCents = command.bidBondCents() == null ? 0L : command.bidBondCents();
+        if (bidBondCents < 0 || bidBondCents > command.maxPriceCents()) {
+            throw ApiException.badRequest("VALIDATION_ERROR", "投标担保金额必须在 0 到最高限价之间");
+        }
         return new ValidDraft(name, description, command.maxPriceCents(), command.bidDeadline(),
-                command.publicitySeconds());
+                command.publicitySeconds(), evaluationRule, bidBondCents);
     }
 
     private record ValidDraft(String name, String description, long maxPriceCents, Instant bidDeadline,
-                              long publicitySeconds) {
+                              long publicitySeconds, String evaluationRule, long bidBondCents) {
     }
 }

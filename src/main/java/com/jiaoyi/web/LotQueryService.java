@@ -23,6 +23,7 @@ import com.jiaoyi.common.TimeSource;
 import com.jiaoyi.evaluation.EvaluationRepository;
 import com.jiaoyi.evaluation.EvaluationResult;
 import com.jiaoyi.lot.LotRepository;
+import com.jiaoyi.lot.LotExtensionRepository;
 import com.jiaoyi.lot.LotStatus;
 import com.jiaoyi.lot.TenderLot;
 import com.jiaoyi.opening.OpeningRecord;
@@ -58,19 +59,22 @@ public class LotQueryService {
     private final BidRepository bids;
     private final OpeningRepository openings;
     private final EvaluationRepository evaluations;
+    private final LotExtensionRepository extensions;
     private final ArchiveRepository archives;
     private final AuditService audit;
     private final TimeSource timeSource;
 
     public LotQueryService(LotRepository lots, ProjectRepository projects, OrganizationRepository organizations,
                            BidRepository bids, OpeningRepository openings, EvaluationRepository evaluations,
-                           ArchiveRepository archives, AuditService audit, TimeSource timeSource) {
+                           LotExtensionRepository extensions, ArchiveRepository archives, AuditService audit,
+                           TimeSource timeSource) {
         this.lots = lots;
         this.projects = projects;
         this.organizations = organizations;
         this.bids = bids;
         this.openings = openings;
         this.evaluations = evaluations;
+        this.extensions = extensions;
         this.archives = archives;
         this.audit = audit;
         this.timeSource = timeSource;
@@ -146,7 +150,7 @@ public class LotQueryService {
                 lot.awardedAt(), lot.archivedAt(), visibleCandidateBidId, visibleCandidateSupplierOrgId,
                 visibleCandidatePriceCents, lot.awardedBidId(), lot.awardedSupplierOrgId(),
                 lot.awardPriceCents(), lot.failureReason(), lot.createdAt(), lot.updatedAt(),
-                ProjectAccess.canManage(me, project), biddingOpen, awardable);
+                ProjectAccess.canManage(me, project), biddingOpen, awardable, extensions.bidBondCents(lotId));
 
         List<OpeningResultView> openingViews = new ArrayList<>();
         if (lot.status().hasOpeningDisclosure()) {

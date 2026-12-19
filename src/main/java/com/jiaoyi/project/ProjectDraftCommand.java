@@ -7,5 +7,7 @@ public record ProjectDraftCommand(
         String description,
         Long maxPriceCents,
         Instant bidDeadline,
-        Long publicitySeconds) {
+        Long publicitySeconds,
+        String evaluationRule,
+        Long bidBondCents) {
 }

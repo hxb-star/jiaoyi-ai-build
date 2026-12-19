@@ -63,7 +63,7 @@ public class SecurityConfig {
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(a -> a
                         .requestMatchers("/", "/index.html", "/app.js", "/styles.css", "/favicon.ico",
-                                "/api/seal/public-key", "/error").permitAll()
+                                "/api/seal/public-key", "/api/finance/callbacks/**", "/error").permitAll()
                         .requestMatchers("/api/**").authenticated()
                         .anyRequest().denyAll())
                 .httpBasic(basic -> basic.authenticationEntryPoint((request, response, ex) -> {

@@ -17,6 +17,10 @@ import com.jiaoyi.auth.Role;
 import com.jiaoyi.common.ApiException;
 import com.jiaoyi.common.Hashes;
 import com.jiaoyi.common.TimeSource;
+import com.jiaoyi.finance.Bond;
+import com.jiaoyi.finance.BondStatus;
+import com.jiaoyi.finance.FinanceRepository;
+import com.jiaoyi.lot.LotExtensionRepository;
 import com.jiaoyi.lot.LotRepository;
 import com.jiaoyi.lot.LotStatus;
 import com.jiaoyi.lot.TenderLot;
@@ -29,14 +33,19 @@ public class BidService {
     private final LotRepository lots;
     private final BidRepository bids;
     private final SealCodec sealCodec;
+    private final LotExtensionRepository extensions;
+    private final FinanceRepository finance;
     private final AuditService audit;
     private final TimeSource timeSource;
 
     public BidService(LotRepository lots, BidRepository bids, SealCodec sealCodec,
+                      LotExtensionRepository extensions, FinanceRepository finance,
                       AuditService audit, TimeSource timeSource) {
         this.lots = lots;
         this.bids = bids;
         this.sealCodec = sealCodec;
+        this.extensions = extensions;
+        this.finance = finance;
         this.audit = audit;
         this.timeSource = timeSource;
     }
@@ -102,6 +111,17 @@ public class BidService {
         if (bid.status() != BidStatus.PENDING && bid.status() != BidStatus.SEALED
                 && bid.status() != BidStatus.WITHDRAWN) {
             throw ApiException.conflict("BID_STATE_CONFLICT", "当前投标状态不允许提交");
+        }
+        // 担保只约束准备新写入版本的请求；既有幂等回执已在前面返回，不受之后担保状态影响。
+        long requiredBondCents = extensions.bidBondCents(lotId);
+        if (requiredBondCents > 0) {
+            Bond bond = finance.findBondByLotAndSupplier(lotId, actor.orgId()).orElse(null);
+            if (bond == null || bond.status() != BondStatus.ACTIVE) {
+                throw ApiException.conflict("BOND_REQUIRED", "本标段要求有效投标担保，请先完成担保申请并等待生效");
+            }
+            if (bond.validUntil() != null && !now.isBefore(bond.validUntil())) {
+                throw ApiException.conflict("BOND_EXPIRED", "投标保函已过期，不能用于新的投标提交");
+            }
         }
 
         int nextVersion = bid.currentVersion() + 1;
