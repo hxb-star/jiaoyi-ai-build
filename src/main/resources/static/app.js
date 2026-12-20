@@ -893,12 +893,19 @@
         if (!bonds.length) {
             if (required > 0) content += `<p class="panel-note">暂无担保记录。</p>`;
         } else {
+            let hasSimulatableOrder = false;
             const rows = bonds.map((bond) => {
-                const orders = (bond.orders || []).map((order) => `<div class="order-line">
-                    <span class="mono">${esc(order.orderNo)}</span> · ${esc(ORDER_PURPOSE_LABELS[order.purpose] || order.purpose)}
-                    · ${esc(ORDER_STATUS_LABELS[order.status] || order.status)}
-                    ${order.failureReason ? `<span class="reason">（${esc(order.failureReason)}）</span>` : ""}
-                </div>`).join("");
+                const orders = (bond.orders || []).map((order) => {
+                    const canSimulate = me.role === "SUPPLIER" && bond.supplierOrgId === me.orgId
+                        && order.purpose === "ACTIVATE" && order.status === "PENDING" && lot.biddingOpen;
+                    if (canSimulate) hasSimulatableOrder = true;
+                    return `<div class="order-line">
+                        <span class="mono">${esc(order.orderNo)}</span> · ${esc(ORDER_PURPOSE_LABELS[order.purpose] || order.purpose)}
+                        · ${esc(ORDER_STATUS_LABELS[order.status] || order.status)}
+                        ${order.failureReason ? `<span class="reason">（${esc(order.failureReason)}）</span>` : ""}
+                        ${canSimulate ? `<button class="btn btn-outline btn-sm" type="button" data-action="simulate-bond-success" data-order-no="${esc(order.orderNo)}">模拟渠道成功</button>` : ""}
+                    </div>`;
+                }).join("");
                 const canForfeit = me.role === "PURCHASER" && lot.manage && lot.status === "AWARDED"
                     && bond.status === "ACTIVE" && lot.awardedSupplierOrgId === bond.supplierOrgId;
                 return `<tr>
@@ -909,6 +916,9 @@
                     <td>${orders || '<span class="muted">暂无订单</span>'}${canForfeit ? `<div style="margin-top:7px"><button class="btn btn-danger btn-sm" type="button" data-action="forfeit-bond" data-bond-id="${bond.id}">没收/索赔中标担保</button></div>` : ""}</td>
                 </tr>`;
             }).join("");
+            if (hasSimulatableOrder) {
+                content += `<div class="notice notice-warn">模拟渠道成功仅用于演示，不代表真实到账。</div>`;
+            }
             content += `<div class="table-wrap"><table class="results-table">
                 <thead><tr><th>供应商 / 担保</th><th>类型</th><th>金额</th><th>状态</th><th>订单</th></tr></thead>
                 <tbody>${rows}</tbody></table></div>`;
@@ -1239,6 +1249,28 @@
             }
             return;
         }
+        if (action === "simulate-bond-success") {
+            const orderNo = button.dataset.orderNo;
+            if (!orderNo) return;
+            if (!window.confirm("确认模拟渠道成功回调？这会把待生效担保直接置为已生效。")) return;
+            if (button) button.disabled = true;
+            try {
+                const result = await api(`/api/finance/orders/${encodeURIComponent(orderNo)}/simulate-success`, {
+                    method: "POST"
+                });
+                await refreshDetail(false);
+                if (result && result.applied) {
+                    toast("模拟渠道成功回调已生效，担保已激活。", "success");
+                } else {
+                    toast(result && result.message ? `模拟渠道成功回调已处理：${result.message}` : "模拟渠道成功回调已处理。", "success");
+                }
+            } catch (e) {
+                if (button) button.disabled = false;
+                toast(e.message, "error");
+                await refreshDetail(false);
+            }
+            return;
+        }
         if (action === "decide-case") {
             const caseId = Number(button.dataset.caseId);
             const decision = button.dataset.decision;
@@ -1447,12 +1479,36 @@
         if (validUntil) body.validUntil = validUntil;
         const submit = event.target.querySelector("button[type=submit]");
         if (submit) submit.disabled = true;
+        let created;
         try {
-            await api(`/api/lots/${lotId}/bonds`, { method: "POST", body });
-            await refreshDetail(false);
-            toast("担保申请已创建，请等待渠道验签回调生效。", "success");
+            created = await api(`/api/lots/${lotId}/bonds`, { method: "POST", body });
         } catch (e) {
             toast(e.message, "error");
+            if (submit) submit.disabled = false;
+            return;
+        }
+        const pendingOrder = (created.orders || []).find((order) =>
+            order.purpose === "ACTIVATE" && order.status === "PENDING");
+        try {
+            if (!pendingOrder) {
+                await refreshDetail(false);
+                toast("担保申请已创建，但未找到待处理的激活订单，请刷新查看。", "error");
+                return;
+            }
+            await api(`/api/finance/orders/${encodeURIComponent(pendingOrder.orderNo)}/simulate-success`, {
+                method: "POST"
+            });
+            await refreshDetail(false);
+            const mine = (state.context.bonds || []).find((bond) => bond.supplierOrgId === state.me.orgId);
+            if (mine && mine.status === "ACTIVE") {
+                toast("担保已生效，可以提交密封投标。", "success");
+            } else {
+                toast("担保申请已创建，但模拟渠道成功回调未使担保生效。", "error");
+            }
+        } catch (e) {
+            toast("担保申请已创建，但模拟渠道成功回调失败：" + e.message, "error");
+            await refreshDetail(false);
+        } finally {
             if (submit) submit.disabled = false;
         }
     }

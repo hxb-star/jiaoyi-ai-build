@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -46,14 +47,19 @@ class WebSurfaceIntegrationTest extends IntegrationTestBase {
                         containsString("id=\"draft-evaluation-rule\""),
                         containsString("id=\"draft-bond\""),
                         containsString("id=\"draft-reviewer\""))));
-        mvc.perform(get("/app.js")).andExpect(status().isOk())
+        MvcResult appJs = mvc.perform(get("/app.js")).andExpect(status().isOk())
                 .andExpect(content().string(allOf(
                         containsString("/api/public/announcements"),
                         containsString("/api/supervision/lots"),
                         containsString("expert-review"),
                         containsString("bond-form"),
                         containsString("objection-form"),
-                        containsString("supervision-filter-form"))));
+                        containsString("supervision-filter-form"),
+                        containsString("/simulate-success"))))
+                .andReturn();
+        org.assertj.core.api.Assertions.assertThat(
+                        appJs.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .contains("模拟渠道成功");
         org.assertj.core.api.Assertions.assertThat(Files.exists(Path.of("scripts/finance-callback.mjs")))
                 .isTrue();
     }
