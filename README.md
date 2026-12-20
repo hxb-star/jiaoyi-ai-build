@@ -63,7 +63,7 @@ cd C:\java\workspace\AICoding\jiaoyi-ai-build
 # 1) 确认本机 3306 的 MySQL 服务正在运行（Windows 服务名 mysql）
 Get-Service mysql
 
-# 2) 运行自动化测试（真实 MySQL 测试库 jiaoyi_ai_test；69 tests）
+# 2) 运行自动化测试（真实 MySQL 测试库 jiaoyi_ai_test；70 tests）
 mvn test
 
 # 3) 启动应用（默认 8080）。也可 mvn -DskipTests package 后 java -jar target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar
@@ -217,7 +217,7 @@ UTC（协调世界时）是全球统一的时间参考系。**UTC 时间点**是
 - 标段扩展表 `lot_extension.bid_bond_cents` 冻结担保要求，缺省 0；发布后不能修改。供应商只能按标段要求金额申请 `CASH`（现金保证金，`PAY` 通道）或 `GUARANTEE`（银行保函，`BANK` 通道），不能自定金额。
 - 担保状态机：`PENDING`（待生效）→ `ACTIVE`（已生效）→ `RELEASED`（已退还/解除）或 `FORFEITED`（已没收）；激活失败进入 `FAILED`。投标新写入要求 `ACTIVE` 且未过期的担保；相同 `Idempotency-Key` + 相同信封的既有回执重放仍先返回原回执，不受后来担保已退还影响。
 - 回调地址为 `POST /api/finance/callbacks/{PAY|BANK}`，需要 `X-Finance-Event-Id`、`X-Finance-Timestamp`（Unix 秒）、`X-Finance-Signature`。签名原文是 `timestamp + "\n" + channel + "\n" + eventId + "\n" + rawBody` 的 HMAC-SHA256 小写 hex；密钥为 `app.finance.callback-secret`（环境变量 `JIAOYI_FINANCE_CALLBACK_SECRET`），默认值仅供本地演示。新事件要求时间戳在 300 秒内；同一渠道同一事件 ID 的相同原文原样重放首次保存的状态码与响应体，不重复改状态、不重复写审计；同事件不同原文返回 409。
-- 页面模拟成功：`POST /api/finance/orders/{orderNo}/simulate-success` 仅允许订单所属组织的 `SUPPLIER` 调用，且订单用途必须为 `ACTIVATE`（其他供应商 403 `ORDER_FORBIDDEN`，非激活订单 409 `ORDER_NOT_ACTIVATABLE`）。接口从订单读取 `channel`、`amountCents` 与 `orderNo`，按上面的签名规范生成 `ORDER_SUCCEEDED` 报文和 `X-Finance-*` 头，通过 `RestClient` 真正 `POST` 到 `app.finance.callback-base-url`（默认 `http://127.0.0.1:${server.port:8080}`，可用 `JIAOYI_FINANCE_CALLBACK_BASE_URL` 覆盖）下的 `/api/finance/callbacks/{channel}`，并原样返回回调的状态码与 JSON 响应体。订单已终态时回调按既有规则返回 `200 IGNORED`（`applied=false`），不重复迁移、不重复写审计；回调地址不可达时返回 `502 SIMULATED_CALLBACK_FAILED`，订单保持 `PENDING`。**按当前需求该接口所有环境可用：任何供应商都能让自己的待处理担保直接生效，只用于模拟渠道成功，不代表真实到账；接入真实资金前必须移除或禁用该路由。**
+- 页面模拟成功：`POST /api/finance/orders/{orderNo}/simulate-success` 仅允许订单所属组织的 `SUPPLIER` 调用，且订单用途必须为 `ACTIVATE`（其他供应商 403 `ORDER_FORBIDDEN`，非激活订单 409 `ORDER_NOT_ACTIVATABLE`）。接口从订单读取 `channel`、`amountCents` 与 `orderNo`，按上面的签名规范生成 `ORDER_SUCCEEDED` 报文和 `X-Finance-*` 头，通过 `RestClient` 真正 `POST` 到 `app.finance.callback-base-url`（默认 `http://127.0.0.1:${server.port:8080}`，可用 `JIAOYI_FINANCE_CALLBACK_BASE_URL` 覆盖）下的 `/api/finance/callbacks/{channel}`，并原样返回回调的状态码与 JSON 响应体。订单已终态时回调按既有规则返回 `200 IGNORED`（`applied=false`），不重复迁移、不重复写审计；回调地址不可达时返回 `502 SIMULATED_CALLBACK_FAILED`，订单保持 `PENDING`。自回发使用 Spring Boot 自动配置的 `RestClient`，连接/读取超时默认 2 秒 / 10 秒（可用 `spring.http.client.connect-timeout`、`spring.http.client.read-timeout` 调整）；读超时可能发生在回调已生效但响应未返回时，刷新详情或点击重试即可，终态重试按 `IGNORED` 幂等处理。**按当前需求该接口所有环境可用：任何供应商都能让自己的待处理担保直接生效，只用于模拟渠道成功，不代表真实到账；接入真实资金前必须移除或禁用该路由。**
 - 结算：定标后自动为未中标且 `ACTIVE` 的担保创建 `REFUND`/`RELEASE` 订单；归档前为剩余 `ACTIVE` 担保创建同类订单；`AWARDED` 后归档前采购人可对中标担保发起 `FORFEIT`。`LifecycleWorker` 每轮追加补偿 `settleTerminalLots()`，处理归档后才到达的激活回调及失败的结算重试。数据库用 `finance_order.pending_guard` 生成列唯一索引保证一笔担保至多一笔 `PENDING` 结算单。
 - 对账：`POST /api/finance/reconciliations`（仅监管）提交 `channel`、`asOf`、`lines[{orderNo,amountCents,status,externalTradeNo,occurredAt}]`，按 `orderNo` 匹配并分类为 `MATCHED`、`AMOUNT_MISMATCH`、`STATUS_MISMATCH`、`INTERNAL_ONLY`、`EXTERNAL_ONLY`；金额不一致优先于状态不一致，重复订单号整批拒绝。批次保存汇总和逐笔 JSON，`GET /api/finance/reconciliations/{id}` 回读。
 - 本地手动模拟通道回调（脚本仍可用于任何回调类型；页面申请担保后的成功回调已自动走新接口）：
@@ -305,7 +305,7 @@ mvn test
 
 2026-12-19 本机 `mvn test` 结果：**Tests run: 61, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS**（真实 MySQL 5.7.30）。`mvn -DskipTests package` 产出可执行 `target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar`。第一阶段 32 个用例全部保留并与新用例一起通过。
 
-2026-12-20 新增模拟成功回调后本机 `mvn test` 结果：**Tests run: 69, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS**（真实 MySQL 5.7.30）。
+2026-12-20 新增模拟成功回调后本机 `mvn test` 结果：**Tests run: 70, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS**（真实 MySQL 5.7.30）。
 
 | 测试类 | 数量 | 验证点 |
 |---|---:|---|
@@ -331,7 +331,7 @@ mvn test
 | `FinanceSettlementIntegrationTest` | 3 | 定标退还落标、没收窗口、归档退还、失败补偿与并发唯一、归档后迟到激活仍可结算 |
 | `FinanceReconciliationIntegrationTest` | 2 | 五类对账结果、金额优先、重复行拒绝、权限、未来订单排除 |
 | `FinanceSimulatedSuccessIntegrationTest` | 6 | 模拟成功接口经现有验签回调激活（现金/保函）、订单归属与角色校验、非激活订单拒绝、终态重放幂等、匿名 401 |
-| `FinanceCallbackSenderTest` | 2 | 回调地址不可达映射 502；回调 4xx 响应原样透传 |
+| `FinanceCallbackSenderTest` | 3 | 回调地址不可达映射 502；回调 4xx 响应原样透传；回调挂起时读取超时并映射 502 |
 | `ObjectionAwardGateIntegrationTest` | 3 | 公示期案件阻断定标、驳回解除、成立后只能终止并触发担保退款、角色/投标人/时间边界 |
 | `AnnouncementIntegrationTest` | 1 | 候选人/中标公告只在提交后公开、无泄露字段、草稿不生成 |
 | `ExpertScoreRankerTest` | 2 | 总分→报价→提交时间→投标 ID 的稳定排序 |
@@ -392,7 +392,7 @@ jiaoyi-ai-build/
 
 ## 7. 数据库与运维约束
 
-- **不使用 Flyway/Liquibase**。变更做法：新增 `src/main/resources/db/schema/V002__phase2.sql`、`V003__phase2_hardening.sql` 等纯 SQL，先评审、在测试库演练、由 DBA/发布流程按版本顺序执行并留执行记录；生产 `spring.sql.init.mode=never`，应用不自动建表/改表。测试 profile 为让 69 个自动化测试自初始化，按顺序幂等执行 `V001__init.sql`、`V002__phase2.sql`、`V003__phase2_hardening.sql`。
+- **不使用 Flyway/Liquibase**。变更做法：新增 `src/main/resources/db/schema/V002__phase2.sql`、`V003__phase2_hardening.sql` 等纯 SQL，先评审、在测试库演练、由 DBA/发布流程按版本顺序执行并留执行记录；生产 `spring.sql.init.mode=never`，应用不自动建表/改表。测试 profile 为让 70 个自动化测试自初始化，按顺序幂等执行 `V001__init.sql`、`V002__phase2.sql`、`V003__phase2_hardening.sql`。
 - 金额一律 `BIGINT` 分；时间一律 UTC `DATETIME(3)`，JVM 用 `Instant`/UTC `LocalDateTime`；JDBC 连接 `serverTimezone=UTC`，MyBatis-Plus 通过 `UtcInstantTypeHandler` 按 UTC 读写时间。
 - 关键 SQL 的兼容性：使用 `LOCK IN SHARE MODE`（5.7/8.0 均支持）、`ON DUPLICATE KEY UPDATE`、普通 `FOR UPDATE`，**未使用** `SKIP LOCKED` 或窗口函数。测试机器 MySQL 5.7.30；生产推荐 MySQL 8.0。
 - 生产建议：独立运行时数据库账号只授予业务所需权限（审计日志只 `SELECT, INSERT`）；开启备份/PITR；把定时任务告警接入监控；HTTPS 终止与 WAF；限制上传/请求大小；日志脱敏（当前未记录请求体，报价明文从不到服务端直到开标内存处理）。

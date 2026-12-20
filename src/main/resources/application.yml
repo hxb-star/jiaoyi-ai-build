@@ -1,6 +1,11 @@
 spring:
   application:
     name: jiaoyi-ai-build
+  http:
+    client:
+      # 模拟回调回发是本机自调用，必须设置超时，避免回调端无响应时长期占用线程。
+      connect-timeout: 2s
+      read-timeout: 10s
   datasource:
     url: ${JIAOYI_DB_URL:jdbc:mysql://127.0.0.1:3306/jiaoyi_ai?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true}
     username: ${JIAOYI_DB_USER:jiaoyi}

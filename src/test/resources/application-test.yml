@@ -1,4 +1,9 @@
 spring:
+  http:
+    client:
+      # 测试用短超时，验证自动配置的 RestClient.Builder 能感知超时。
+      connect-timeout: 300ms
+      read-timeout: 300ms
   datasource:
     url: ${JIAOYI_TEST_DB_URL:jdbc:mysql://127.0.0.1:3306/jiaoyi_ai_test?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true}
     username: ${JIAOYI_TEST_DB_USER:jiaoyi}
