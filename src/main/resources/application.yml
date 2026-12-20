@@ -56,6 +56,8 @@ app:
     # 仅本地演示/测试的默认共享密钥；生产必须通过环境变量注入高熵密钥。
     callback-secret: ${JIAOYI_FINANCE_CALLBACK_SECRET:local-demo-finance-secret}
     callback-window-seconds: 300
+    # 模拟成功接口回发签名回调时使用的本机地址；多实例或反向代理部署时请显式配置。
+    callback-base-url: "${JIAOYI_FINANCE_CALLBACK_BASE_URL:http://127.0.0.1:${server.port:8080}}"
 
 logging:
   level:

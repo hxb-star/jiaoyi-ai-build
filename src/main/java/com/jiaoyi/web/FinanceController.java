@@ -26,6 +26,7 @@ import com.jiaoyi.finance.FinanceOrder;
 import com.jiaoyi.finance.FinanceReconciliationService;
 import com.jiaoyi.finance.FinanceService;
 import com.jiaoyi.finance.FinanceSettlementService;
+import com.jiaoyi.finance.FinanceSimulationService;
 import com.jiaoyi.finance.ReconciliationBatch;
 import com.jiaoyi.finance.ReconciliationRequest;
 import com.jiaoyi.organization.OrganizationRepository;
@@ -39,17 +40,20 @@ public class FinanceController {
     private final FinanceSettlementService settlementService;
     private final FinanceReconciliationService reconciliationService;
     private final FinanceCallbackService callbackService;
+    private final FinanceSimulationService simulationService;
     private final CurrentUserService currentUser;
     private final OrganizationRepository organizations;
 
     public FinanceController(FinanceService financeService, FinanceSettlementService settlementService,
                              FinanceReconciliationService reconciliationService,
-                             FinanceCallbackService callbackService, CurrentUserService currentUser,
+                             FinanceCallbackService callbackService, FinanceSimulationService simulationService,
+                             CurrentUserService currentUser,
                              OrganizationRepository organizations) {
         this.financeService = financeService;
         this.settlementService = settlementService;
         this.reconciliationService = reconciliationService;
         this.callbackService = callbackService;
+        this.simulationService = simulationService;
         this.currentUser = currentUser;
         this.organizations = organizations;
     }
@@ -87,6 +91,15 @@ public class FinanceController {
         return reconciliationService.find(currentUser.require(), batchId);
     }
 
+    /**
+     *
+     * @param channel
+     * @param eventId 渠道侧为单条回调通知分配的唯一事件标识, 同一条通知被重复投递（渠道重试）时，eventId 和请求原文都保持不变
+     * @param timestamp
+     * @param signature
+     * @param rawBody
+     * @return
+     */
     @PostMapping("/finance/callbacks/{channel}")
     public ResponseEntity<String> callback(@PathVariable String channel,
                                            @RequestHeader(value = "X-Finance-Event-Id", required = false) String eventId,
@@ -94,6 +107,22 @@ public class FinanceController {
                                            @RequestHeader(value = "X-Finance-Signature", required = false) String signature,
                                            @RequestBody(required = false) String rawBody) {
         FinanceCallbackResult result = callbackService.handle(channel, eventId, timestamp, signature, rawBody);
+        return ResponseEntity.status(result.status())
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(result.body());
+    }
+
+    /**
+     * 模拟担保通道发送 ORDER_SUCCEEDED 回调：服务端按订单生成签名报文，再发到现有回调入口验签处理。
+     *
+     * @param orderNo 担保订单编号
+     * @return 现有回调接口返回的 HTTP 状态码与响应体
+     */
+    @PostMapping("/finance/orders/{orderNo}/simulate-success")
+    @PreAuthorize("hasRole('SUPPLIER')")
+    public ResponseEntity<String> simulateSuccess(@PathVariable String orderNo) {
+        CurrentUser me = currentUser.require();
+        FinanceCallbackResult result = simulationService.simulateActivationSuccess(orderNo, me);
         return ResponseEntity.status(result.status())
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(result.body());
@@ -124,14 +153,53 @@ public class FinanceController {
                 order.createdAt(), order.completedAt(), order.externalTradeNo(), order.failureReason());
     }
 
+    /**
+     * 申请投标担保的请求体。
+     *
+     * @param bondType 担保类型：CASH（现金保证金）或 GUARANTEE（银行保函），不能为空
+     * @param validUntil 银行保函有效期（UTC），保函申请必填且须晚于投标截止时间；现金保证金忽略
+     */
     public record BondApplyRequest(BondType bondType, Instant validUntil) {
     }
 
+    /**
+     * 担保订单展示视图。
+     *
+     * @param id 担保订单 ID
+     * @param orderNo 担保订单编号
+     * @param purpose 订单用途编码：ACTIVATE、REFUND、RELEASE 或 FORFEIT
+     * @param channel 处理通道编码：PAY 或 BANK
+     * @param amountCents 订单金额（分）
+     * @param status 订单状态编码：PENDING、SUCCEEDED 或 FAILED
+     * @param createdAt 创建时间（UTC）
+     * @param completedAt 完成时间（UTC）；待处理时为 null
+     * @param externalTradeNo 外部通道交易流水号；未返回时为 null
+     * @param failureReason 失败原因；成功或待处理时为 null
+     */
     public record FinanceOrderView(
             long id, String orderNo, String purpose, String channel, long amountCents, String status,
             Instant createdAt, Instant completedAt, String externalTradeNo, String failureReason) {
     }
 
+    /**
+     * 投标担保聚合视图，包含担保及关联订单。
+     *
+     * @param id 担保记录 ID
+     * @param bondNo 担保业务编号
+     * @param lotId 标段 ID
+     * @param supplierOrgId 供应商组织 ID
+     * @param supplierName 供应商名称
+     * @param bondType 担保类型编码：CASH 或 GUARANTEE
+     * @param amountCents 担保金额（分）
+     * @param status 担保状态编码：PENDING、ACTIVE、RELEASED、FORFEITED 或 FAILED
+     * @param channel 处理通道编码：PAY 或 BANK
+     * @param validUntil 保函有效期（UTC）；现金保证金时为 null
+     * @param createdAt 创建时间（UTC）
+     * @param activatedAt 生效时间（UTC）；尚未生效时为 null
+     * @param closedAt 关闭时间（UTC）；未关闭时为 null
+     * @param settlementReason 结算或关闭原因；未关闭时为 null
+     * @param orders 该担保的订单列表，最新在前
+     */
     public record BondView(
             long id, String bondNo, long lotId, long supplierOrgId, String supplierName,
             String bondType, long amountCents, String status, String channel, Instant validUntil,
