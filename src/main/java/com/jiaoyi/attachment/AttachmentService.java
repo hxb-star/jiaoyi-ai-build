@@ -94,25 +94,32 @@ public class AttachmentService {
                 .orElseThrow(() -> ApiException.notFound("LOT_NOT_FOUND", "标段不存在"));
         TenderProject project = projects.findById(lot.projectId())
                 .orElseThrow(() -> new IllegalStateException("项目不存在: " + lot.projectId()));
+        Instant now = timeSource.now().truncatedTo(ChronoUnit.MILLIS);
         if (kind == AttachmentKind.TENDER) {
             ProjectAccess.requirePurchaserOwner(actor, project);
             if (lot.status() != LotStatus.DRAFT) {
                 throw ApiException.conflict("ATTACHMENT_DRAFT_ONLY", "招标文件只能在标段草稿期上传或删除");
             }
         } else {
-            throw ApiException.badRequest("ATTACHMENT_KIND_UNSUPPORTED", "当前阶段暂不支持该附件种类");
+            if (actor.role() != Role.SUPPLIER) {
+                throw ApiException.forbidden("ROLE_FORBIDDEN", "只有供应商可以上传投标附件");
+            }
+            if (lot.status() != LotStatus.PUBLISHED || !now.isBefore(lot.bidDeadline())) {
+                throw ApiException.conflict("BIDDING_CLOSED", "投标已截止或标段不在投标期，不能上传投标附件");
+            }
         }
         ValidFile valid = validateFile(fileName, contentType, sizeBytes, sha256);
         if (kind == AttachmentKind.TENDER && attachments.countTenderActive(lotId) >= MAX_TENDER_FILES) {
             throw ApiException.conflict("ATTACHMENT_LIMIT_EXCEEDED", "每个标段最多上传 10 个招标文件");
         }
-        Instant now = timeSource.now().truncatedTo(ChronoUnit.MILLIS);
         String stagingKey = "staging/" + UUID.randomUUID();
         long id = attachments.insertPending(lotId, kind, actor.orgId(), actor.id(),
                 valid.fileName(), valid.contentType(), valid.sizeBytes(), valid.sha256(), stagingKey, now);
         Attachment created = attachments.findById(id).orElseThrow();
         Duration ttl = Duration.ofSeconds(presignTtlSeconds);
-        AttachmentStorage.UploadGrant grant = storage.presignPut(stagingKey, valid.contentType(), ttl);
+        String uploadContentType = kind == AttachmentKind.TENDER
+                ? valid.contentType() : "application/octet-stream";
+        AttachmentStorage.UploadGrant grant = storage.presignPut(stagingKey, uploadContentType, ttl);
         return new UploadIntent(created, grant.url(), grant.headers(), now.plus(ttl));
     }
 
@@ -128,14 +135,19 @@ public class AttachmentService {
     public Attachment completeUpload(long attachmentId, CurrentUser actor) {
         Attachment current = attachments.findById(attachmentId)
                 .orElseThrow(() -> ApiException.notFound("ATTACHMENT_NOT_FOUND", "附件不存在"));
-        if (current.kind() != AttachmentKind.TENDER) {
-            throw ApiException.badRequest("ATTACHMENT_KIND_UNSUPPORTED", "当前阶段暂不支持该附件种类");
-        }
-        requireTenderOwner(actor, current);
         TenderLot lot = lots.findById(current.lotId())
                 .orElseThrow(() -> new IllegalStateException("附件所属标段不存在: " + current.lotId()));
-        if (lot.status() != LotStatus.DRAFT) {
-            throw ApiException.conflict("ATTACHMENT_DRAFT_ONLY", "招标文件只能在标段草稿期上传或删除");
+        Instant now = timeSource.now().truncatedTo(ChronoUnit.MILLIS);
+        if (current.kind() == AttachmentKind.TENDER) {
+            requireTenderOwner(actor, current);
+            if (lot.status() != LotStatus.DRAFT) {
+                throw ApiException.conflict("ATTACHMENT_DRAFT_ONLY", "招标文件只能在标段草稿期上传或删除");
+            }
+        } else {
+            requireBidOwner(actor, current);
+            if (lot.status() != LotStatus.PUBLISHED || !now.isBefore(lot.bidDeadline())) {
+                throw ApiException.conflict("BIDDING_CLOSED", "投标已截止或标段不在投标期，不能确认投标附件");
+            }
         }
         if (current.status() == AttachmentStatus.READY) {
             return current;
@@ -148,10 +160,13 @@ public class AttachmentService {
         if (stored.isEmpty()) {
             throw ApiException.conflict("ATTACHMENT_UPLOAD_MISSING", "附件尚未上传完成");
         }
-        if (stored.get().sizeBytes() != current.sizeBytes()) {
+        long expectedSize = current.kind() == AttachmentKind.TENDER
+                ? current.sizeBytes() : current.sizeBytes() + 16L;
+        if (stored.get().sizeBytes() != expectedSize) {
             throw ApiException.conflict("ATTACHMENT_SIZE_MISMATCH", "附件实际大小与声明不一致");
         }
-        String finalKey = "attachments/tender/" + current.lotId() + "/"
+        String folder = current.kind() == AttachmentKind.TENDER ? "tender" : "bid";
+        String finalKey = "attachments/" + folder + "/" + current.lotId() + "/"
                 + UUID.randomUUID().toString().replace("-", "");
         storage.copy(current.objectKey(), finalKey);
         try {
@@ -163,9 +178,16 @@ public class AttachmentService {
         // 外部存储操作完成后再锁行复核：绝不能在持有标段锁时等待 MinIO。
         TenderLot lockedLot = lots.findByIdForUpdate(current.lotId())
                 .orElseThrow(() -> new IllegalStateException("附件所属标段不存在: " + current.lotId()));
-        if (lockedLot.status() != LotStatus.DRAFT) {
+        Instant lockedNow = timeSource.now().truncatedTo(ChronoUnit.MILLIS);
+        boolean stateAllowed = current.kind() == AttachmentKind.TENDER
+                ? lockedLot.status() == LotStatus.DRAFT
+                : lockedLot.status() == LotStatus.PUBLISHED && lockedNow.isBefore(lockedLot.bidDeadline());
+        if (!stateAllowed) {
             deleteQuietly(finalKey);
-            throw ApiException.conflict("ATTACHMENT_DRAFT_ONLY", "招标文件只能在标段草稿期上传或删除");
+            if (current.kind() == AttachmentKind.TENDER) {
+                throw ApiException.conflict("ATTACHMENT_DRAFT_ONLY", "招标文件只能在标段草稿期上传或删除");
+            }
+            throw ApiException.conflict("BIDDING_CLOSED", "投标已截止或标段不在投标期，不能确认投标附件");
         }
         Attachment locked = attachments.findByIdForUpdate(attachmentId)
                 .orElseThrow(() -> ApiException.notFound("ATTACHMENT_NOT_FOUND", "附件不存在"));
@@ -177,8 +199,8 @@ public class AttachmentService {
             deleteQuietly(finalKey);
             throw ApiException.conflict("ATTACHMENT_STATE_CONFLICT", "当前附件状态不能确认上传");
         }
-        Instant now = timeSource.now().truncatedTo(ChronoUnit.MILLIS);
-        if (attachments.markReadyIfPending(attachmentId, finalKey, now) != 1) {
+        Instant completedNow = timeSource.now().truncatedTo(ChronoUnit.MILLIS);
+        if (attachments.markReadyIfPending(attachmentId, finalKey, completedNow) != 1) {
             deleteQuietly(finalKey);
             throw ApiException.conflict("ATTACHMENT_STATE_CONFLICT", "附件状态已变化，请刷新后重试");
         }
@@ -188,7 +210,9 @@ public class AttachmentService {
         details.put("fileName", locked.originalName());
         details.put("sizeBytes", locked.sizeBytes());
         details.put("sha256", locked.sha256());
-        audit.append(locked.lotId(), Actor.of(actor), AuditAction.TENDER_ATTACHMENT_ADDED, details);
+        AuditAction action = locked.kind() == AttachmentKind.TENDER
+                ? AuditAction.TENDER_ATTACHMENT_ADDED : AuditAction.BID_ATTACHMENT_UPLOADED;
+        audit.append(locked.lotId(), Actor.of(actor), action, details);
         return attachments.findById(attachmentId).orElseThrow();
     }
 
@@ -287,6 +311,12 @@ public class AttachmentService {
     private void requireTenderOwner(CurrentUser actor, Attachment attachment) {
         if (actor.role() != Role.PURCHASER || actor.orgId() != attachment.ownerOrgId()) {
             throw ApiException.forbidden("ATTACHMENT_FORBIDDEN", "只有本项目采购人可以确认该招标文件");
+        }
+    }
+
+    private void requireBidOwner(CurrentUser actor, Attachment attachment) {
+        if (actor.role() != Role.SUPPLIER || actor.orgId() != attachment.ownerOrgId()) {
+            throw ApiException.forbidden("ATTACHMENT_FORBIDDEN", "只有上传该投标附件的供应商可以确认上传");
         }
     }
 

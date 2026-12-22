@@ -110,6 +110,16 @@ public class AttachmentRepository {
                 .set(AttachmentEntity::getStatus, AttachmentStatus.DELETED.name()));
     }
 
+    /** 仅把 READY 且尚未绑定的投标附件绑定到指定投标版本。 */
+    public int bindToRevision(long id, long bidRevisionId) {
+        return attachments.update(null, new LambdaUpdateWrapper<AttachmentEntity>()
+                .eq(AttachmentEntity::getId, id)
+                .eq(AttachmentEntity::getStatus, AttachmentStatus.READY.name())
+                .isNull(AttachmentEntity::getBidRevisionId)
+                .set(AttachmentEntity::getStatus, AttachmentStatus.BOUND.name())
+                .set(AttachmentEntity::getBidRevisionId, bidRevisionId));
+    }
+
     private static Attachment toDomain(AttachmentEntity entity) {
         return new Attachment(
                 entity.getId(),

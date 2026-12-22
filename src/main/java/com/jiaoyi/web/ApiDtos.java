@@ -286,8 +286,10 @@ public final class ApiDtos {
      * @param wrappedKey 经 RSA-OAEP 包装的 AES-256 数据密钥
      * @param iv AES-256-GCM 使用的 12 字节初始化向量
      * @param ciphertext AES-256-GCM 密文，含 16 字节认证标签
+     * @param attachmentId 可选：要与本投标版本绑定的 READY 投标附件 ID
      */
-    public record SealedEnvelopeRequest(String keyId, String wrappedKey, String iv, String ciphertext) {
+    public record SealedEnvelopeRequest(String keyId, String wrappedKey, String iv, String ciphertext,
+                                        Long attachmentId) {
     }
 
     /**

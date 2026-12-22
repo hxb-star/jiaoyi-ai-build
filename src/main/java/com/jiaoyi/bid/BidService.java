@@ -10,6 +10,10 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.jiaoyi.attachment.Attachment;
+import com.jiaoyi.attachment.AttachmentKind;
+import com.jiaoyi.attachment.AttachmentRepository;
+import com.jiaoyi.attachment.AttachmentStatus;
 import com.jiaoyi.audit.Actor;
 import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
@@ -34,17 +38,20 @@ public class BidService {
     private final LotRepository lots;
     private final BidRepository bids;
     private final SealCodec sealCodec;
+    private final AttachmentRepository attachments;
     private final LotExtensionRepository extensions;
     private final FinanceRepository finance;
     private final AuditService audit;
     private final TimeSource timeSource;
 
     public BidService(LotRepository lots, BidRepository bids, SealCodec sealCodec,
+                      AttachmentRepository attachments,
                       LotExtensionRepository extensions, FinanceRepository finance,
                       AuditService audit, TimeSource timeSource) {
         this.lots = lots;
         this.bids = bids;
         this.sealCodec = sealCodec;
+        this.attachments = attachments;
         this.extensions = extensions;
         this.finance = finance;
         this.audit = audit;
@@ -62,6 +69,22 @@ public class BidService {
      */
     @Transactional
     public BidReceipt submit(long lotId, CurrentUser actor, String rawIdempotencyKey, SealedEnvelope rawEnvelope) {
+        return submit(lotId, actor, rawIdempotencyKey, rawEnvelope, null);
+    }
+
+    /**
+     * 提交密封投标并可绑定一个尚未使用的投标附件；幂等指纹同时覆盖信封和附件 ID。
+     *
+     * @param lotId 标段 ID
+     * @param actor 当前登录供应商
+     * @param rawIdempotencyKey 客户端幂等键
+     * @param rawEnvelope 原始密封信封
+     * @param attachmentId 可选的 READY 投标附件 ID
+     * @return 密封投标回执
+     */
+    @Transactional
+    public BidReceipt submit(long lotId, CurrentUser actor, String rawIdempotencyKey, SealedEnvelope rawEnvelope,
+                             Long attachmentId) {
         requireSupplier(actor);
         String idempotencyKey = rawIdempotencyKey == null ? "" : rawIdempotencyKey.trim();
         if (!IDEMPOTENCY_KEY.matcher(idempotencyKey).matches()) {
@@ -74,9 +97,7 @@ public class BidService {
             throw ApiException.badRequest("INVALID_SEALED_ENVELOPE", e.getMessage());
         }
         String ciphertextSha256 = sealCodec.ciphertextSha256(envelope);
-        String fingerprint = Hashes.sha256Hex(String.join("\n",
-                "SEALED_ENVELOPE_V1", Long.toString(lotId), envelope.keyId(), envelope.wrappedKey(),
-                envelope.iv(), envelope.ciphertext()));
+        String fingerprint = requestFingerprint(lotId, envelope, attachmentId);
 
         TenderLot lot = lots.findByIdForShare(lotId)
                 .orElseThrow(() -> ApiException.notFound("LOT_NOT_FOUND", "标段不存在"));
@@ -125,10 +146,28 @@ public class BidService {
             }
         }
 
+        Attachment attachment = null;
+        if (attachmentId != null) {
+            attachment = attachments.findByIdForUpdate(attachmentId)
+                    .orElseThrow(() -> ApiException.notFound("ATTACHMENT_NOT_FOUND", "附件不存在"));
+            if (attachment.kind() != AttachmentKind.BID || attachment.lotId() != lotId) {
+                throw ApiException.badRequest("ATTACHMENT_FORBIDDEN", "附件不属于当前标段的投标文件");
+            }
+            if (attachment.ownerOrgId() != actor.orgId()) {
+                throw ApiException.forbidden("ATTACHMENT_FORBIDDEN", "只能使用本组织的投标附件");
+            }
+            if (attachment.status() != AttachmentStatus.READY || attachment.bidRevisionId() != null) {
+                throw ApiException.conflict("ATTACHMENT_NOT_READY", "投标附件尚未就绪或已被其他投标版本使用");
+            }
+        }
+
         int nextVersion = bid.currentVersion() + 1;
         long revisionId = bids.insertRevision(bid.id(), lotId, actor.orgId(), nextVersion, idempotencyKey,
                 fingerprint, envelope, ciphertextSha256, now);
         bids.updateAfterRevision(bid.id(), nextVersion, now);
+        if (attachment != null && attachments.bindToRevision(attachment.id(), revisionId) != 1) {
+            throw ApiException.conflict("ATTACHMENT_STATE_CONFLICT", "投标附件状态已变化，请刷新后重试");
+        }
 
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("bidId", bid.id());
@@ -138,6 +177,9 @@ public class BidService {
         details.put("previousVersion", bid.currentVersion());
         details.put("ciphertextSha256", ciphertextSha256);
         details.put("submittedAt", now.toString());
+        if (attachment != null) {
+            details.put("attachmentId", attachment.id());
+        }
         audit.append(lotId, Actor.of(actor), AuditAction.BID_SEALED, details);
 
         return new BidReceipt(bid.id(), lotId, nextVersion, ciphertextSha256, now);
@@ -176,6 +218,17 @@ public class BidService {
         if (actor.role() != Role.SUPPLIER) {
             throw ApiException.forbidden("ROLE_FORBIDDEN", "只有供应商可以提交或撤回投标");
         }
+    }
+
+    private static String requestFingerprint(long lotId, SealedEnvelope envelope, Long attachmentId) {
+        String base = String.join("\n",
+                "SEALED_ENVELOPE_V1", Long.toString(lotId), envelope.keyId(), envelope.wrappedKey(),
+                envelope.iv(), envelope.ciphertext());
+        // 无附件时保留原指纹算法，兼容已存在的幂等回执。
+        if (attachmentId != null) {
+            base = base + "\nATTACHMENT\n" + attachmentId;
+        }
+        return Hashes.sha256Hex(base);
     }
 
     private static BidReceipt receipt(BidRevision revision) {

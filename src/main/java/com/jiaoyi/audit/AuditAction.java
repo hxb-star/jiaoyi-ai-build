@@ -72,6 +72,8 @@ public enum AuditAction {
     TENDER_ATTACHMENT_ADDED,
     /** 删除草稿期的招标文件附件 */
     TENDER_ATTACHMENT_REMOVED,
+    /** 上传并确认投标文件附件 */
+    BID_ATTACHMENT_UPLOADED,
     /** 完成通道对账批次 */
     RECONCILIATION_COMPLETED;
 

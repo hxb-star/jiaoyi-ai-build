@@ -130,7 +130,7 @@ public class LotController {
                                         @RequestBody SealedEnvelopeRequest body) {
         CurrentUser me = currentUser.require();
         SealedEnvelope envelope = new SealedEnvelope(body.keyId(), body.wrappedKey(), body.iv(), body.ciphertext());
-        BidReceipt receipt = bidService.submit(lotId, me, idempotencyKey, envelope);
+        BidReceipt receipt = bidService.submit(lotId, me, idempotencyKey, envelope, body.attachmentId());
         return new BidReceiptResponse(receipt.bidId(), receipt.lotId(), receipt.versionNo(),
                 receipt.ciphertextSha256(), receipt.submittedAt());
     }
