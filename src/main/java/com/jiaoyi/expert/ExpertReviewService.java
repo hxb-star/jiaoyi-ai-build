@@ -184,7 +184,7 @@ public class ExpertReviewService {
             throw ApiException.conflict("EXPERT_REVIEW_NOT_FOUND", "本标段不采用专家评审规则");
         }
         LotExtension panel = requiredPanel(lotId);
-        String assignmentRole = assignmentRole(lot, panel, actor);
+        ExpertAssignmentRole assignmentRole = assignmentRole(lot, panel, actor);
         ExpertReview review;
         if (roundNo == null) {
             review = reviews.findActive(lotId).or(() -> reviews.findLatest(lotId))
@@ -196,6 +196,22 @@ public class ExpertReviewService {
         return buildView(lot, panel, actor, assignmentRole, review);
     }
 
+    /**
+     * “轮次”（roundNo）指同一个标段专家评审的一次完整评分周期。
+     *
+     * 业务流程
+     * 开始评审：startReview 创建第 1 轮，状态为 PENDING（ExpertReviewService.java:168）。
+     * 评分专家提交：3 名评分专家各自提交本轮全部有效投标的分数，分数按 (lotId, roundNo, expertId, bidId) 存储。
+     * 全部提交：本轮状态变为 READY，复核专家可以确认或退回。
+     * 退回重评：returnForRescore 把当前轮标记为 RETURNED，同时插入下一轮 roundNo + 1，状态为 PENDING（ExpertReviewService.java:294-295）。上一轮的分数保留在库里，但不再作为当前评审依据。
+     * 确认：confirm 只使用 active.roundNo() 的分数计算结果并推进标段状态。
+     * 所以，轮次是“一轮打分 + 复核”的编号，退回一次就加 1。
+     * @param lotId
+     * @param actor
+     * @param roundNo
+     * @param scoreInputs
+     * @return
+     */
     @Transactional
     public ExpertReviewView submitScores(long lotId, CurrentUser actor, Integer roundNo,
                                          List<ScoreInput> scoreInputs) {
@@ -230,6 +246,7 @@ public class ExpertReviewService {
                 if (item.score() == null || item.score() < 0 || item.score() > 100) {
                     throw ApiException.badRequest("EXPERT_SCORE_INVALID", "专家评分必须为 0 到 100 的整数");
                 }
+                // 如果已经评分,会返回旧值，否则返回 null
                 if (given.put(item.bidId(), item.score()) != null) {
                     throw ApiException.badRequest("EXPERT_SCORE_COVERAGE", "同一投标不能重复评分");
                 }
@@ -260,7 +277,7 @@ public class ExpertReviewService {
             ready.put("readyAt", now.toString());
             audit.append(lotId, Actor.SYSTEM, AuditAction.EXPERT_REVIEW_READY, ready);
         }
-        return buildView(lot, panel, actor, "SCORER", reviews.findActive(lotId).orElse(active));
+        return buildView(lot, panel, actor, ExpertAssignmentRole.SCORER, reviews.findActive(lotId).orElse(active));
     }
 
     @Transactional
@@ -300,17 +317,50 @@ public class ExpertReviewService {
         details.put("returnedAt", now.toString());
         audit.append(lotId, Actor.of(actor), AuditAction.EXPERT_REVIEW_RETURNED, details);
         ExpertReview next = reviews.findByLotAndRound(lotId, nextRound).orElseThrow();
-        return buildView(lot, panel, actor, "REVIEWER", next);
+        return buildView(lot, panel, actor, ExpertAssignmentRole.REVIEWER, next);
     }
 
+    /**
+     * 复核专家确认当前轮评分：固化各投标的评审结论与排名，并推进标段进入已评审或流标状态。
+     */
     @Transactional
     public ExpertReviewView confirm(long lotId, CurrentUser actor, Integer roundNo) {
-        TenderLot lot = lots.findByIdForUpdate(lotId)
-                .orElseThrow(() -> ApiException.notFound("LOT_NOT_FOUND", "标段不存在"));
+        TenderLot lot = lockLot(lotId);
         if (lot.status() != LotStatus.EXPERT_REVIEW) {
             throw ApiException.conflict("EXPERT_REVIEW_STATE_CONFLICT", "当前状态不能复核确认");
         }
         LotExtension panel = requiredPanel(lotId);
+        ExpertReview active = requireConfirmableReview(lot.id(), panel, actor, roundNo);
+
+        EvaluationOutcome base = evaluateBase(lot);
+        Set<Long> scorerIds = new HashSet<>(panel.expertScorerIds());
+        // 获取每个有效投标的评分总和
+        Map<Long, Long> scoreSums = loadCompleteScoreSums(lot.id(), base, active.roundNo(), scorerIds);
+        List<ExpertScoreRanker.Candidate> ranked = rankValidCandidates(lot.id(), base, scoreSums);
+        Instant now = timeSource.now().truncatedTo(ChronoUnit.MILLIS);
+
+        List<Map<String, Object>> trace = new ArrayList<>();
+        int validBidCount = recordValidDecisions(lot.id(), ranked, scorerIds.size(), trace, now);
+        int invalidBidCount = recordInvalidDecisions(lot.id(), base, trace, now);
+
+        confirmReview(active, actor, now, trace);
+        advanceLotAfterConfirm(lot, ranked, base, validBidCount, invalidBidCount, trace, now);
+
+        TenderLot updatedLot = lots.findById(lotId).orElse(lot);
+        ExpertReview updatedReview = reviews.findByLotAndRound(lotId, active.roundNo()).orElseThrow();
+        return buildView(updatedLot, panel, actor, ExpertAssignmentRole.REVIEWER, updatedReview);
+    }
+
+    private TenderLot lockLot(long lotId) {
+        return lots.findByIdForUpdate(lotId)
+                .orElseThrow(() -> ApiException.notFound("LOT_NOT_FOUND", "标段不存在"));
+    }
+
+    /**
+     * 校验复核权限、轮次一致性和评分完成状态，返回可确认的活动评审轮次。
+     */
+    private ExpertReview requireConfirmableReview(long lotId, LotExtension panel,
+                                                  CurrentUser actor, Integer roundNo) {
         if (actor.role() != Role.EXPERT || panel.expertReviewerUserId() == null
                 || panel.expertReviewerUserId() != actor.id()) {
             throw ApiException.forbidden("EXPERT_NOT_ASSIGNED", "只有本标段复核专家可以退回或确认");
@@ -323,11 +373,17 @@ public class ExpertReviewService {
         if (active.status() != ExpertReviewStatus.READY) {
             throw ApiException.conflict("EXPERT_REVIEW_NOT_READY", "三名评分专家全部提交后才能确认");
         }
-        EvaluationOutcome base = evaluateBase(lot);
-        List<ExpertScore> roundScores = scores.findByRound(lotId, active.roundNo());
-        Set<Long> scorerSet = new HashSet<>(panel.expertScorerIds());
-        long validCount = base.decisions().stream().filter(EvaluationDecision::valid).count();
-        if (roundScores.size() != validCount * scorerSet.size()) {
+        return active;
+    }
+
+    /**
+     * 读取本轮评分并校验完整性：每个有效投标都必须由全部评分专家打分，且不包含非分配专家的评分。
+     */
+    private Map<Long, Long> loadCompleteScoreSums(long lotId, EvaluationOutcome base,
+                                                  int roundNo, Set<Long> scorerIds) {
+        List<ExpertScore> roundScores = scores.findByRound(lotId, roundNo);
+        long validBidCount = base.decisions().stream().filter(EvaluationDecision::valid).count();
+        if (roundScores.size() != validBidCount * scorerIds.size()) {
             throw ApiException.conflict("EXPERT_REVIEW_NOT_READY", "有效投标的专家评分不完整");
         }
         Set<Long> scoredExperts = new HashSet<>();
@@ -336,9 +392,17 @@ public class ExpertReviewService {
             scoredExperts.add(score.expertUserId());
             scoreSums.merge(score.bidId(), (long) score.score(), Long::sum);
         }
-        if (!scoredExperts.equals(scorerSet)) {
+        if (!scoredExperts.equals(scorerIds)) {
             throw ApiException.conflict("EXPERT_REVIEW_NOT_READY", "存在非分配专家评分或缺少评分专家");
         }
+        return scoreSums;
+    }
+
+    /**
+     * 将有效投标与评分总分组装成排序候选并排名。
+     */
+    private List<ExpertScoreRanker.Candidate> rankValidCandidates(long lotId, EvaluationOutcome base,
+                                                                  Map<Long, Long> scoreSums) {
         Map<Long, OpeningCandidate> candidateByBid = new HashMap<>();
         for (OpeningCandidate candidate : loadCandidates(lotId)) {
             candidateByBid.put(candidate.bidId(), candidate);
@@ -355,26 +419,23 @@ public class ExpertReviewService {
             scoreCandidates.add(new ExpertScoreRanker.Candidate(decision.bidId(), decision.supplierOrgId(),
                     decision.priceCents(), candidate.submittedAt(), scoreSums.get(decision.bidId())));
         }
-        List<ExpertScoreRanker.Candidate> ranked = ranker.rank(scoreCandidates);
-        Instant now = timeSource.now().truncatedTo(ChronoUnit.MILLIS);
+        return ranker.rank(scoreCandidates);
+    }
 
-        int validBidCount = 0;
-        int invalidBidCount = 0;
-        List<Map<String, Object>> trace = new ArrayList<>();
+    /**
+     * 记录有效投标的评审结论、排名与审计轨迹，返回有效投标数量。
+     */
+    private int recordValidDecisions(long lotId, List<ExpertScoreRanker.Candidate> ranked,
+                                     int scorerCount, List<Map<String, Object>> trace, Instant now) {
         for (int i = 0; i < ranked.size(); i++) {
             ExpertScoreRanker.Candidate candidate = ranked.get(i);
             long total = candidate.scoreSum();
-            String avg = BigDecimal.valueOf(total)
-                    .divide(BigDecimal.valueOf(scorerSet.size()), 2, RoundingMode.HALF_UP)
-                    .toPlainString();
-            String reason = "专家评审总分：" + total + " 分（" + scorerSet.size() + " 名专家合计，平均 "
-                    + avg + " 分）";
+            String reason = validDecisionReason(total, scorerCount);
             evaluations.insert(lotId, candidate.bidId(), candidate.supplierOrgId(), "VALID",
                     candidate.priceCents(), reason, i + 1, now);
             if (bids.markEvaluated(candidate.bidId(), true, now) != 1) {
                 throw new IllegalStateException("专家评审更新投标状态失败: bidId=" + candidate.bidId());
             }
-            validBidCount++;
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("bidId", candidate.bidId());
             item.put("supplierOrgId", candidate.supplierOrgId());
@@ -384,6 +445,22 @@ public class ExpertReviewService {
             item.put("rankNo", i + 1);
             trace.add(item);
         }
+        return ranked.size();
+    }
+
+    private String validDecisionReason(long total, int scorerCount) {
+        String avg = BigDecimal.valueOf(total)
+                .divide(BigDecimal.valueOf(scorerCount), 2, RoundingMode.HALF_UP)
+                .toPlainString();
+        return "专家评审总分：" + total + " 分（" + scorerCount + " 名专家合计，平均 " + avg + " 分）";
+    }
+
+    /**
+     * 记录无效投标的评审结论与审计轨迹，返回无效投标数量。
+     */
+    private int recordInvalidDecisions(long lotId, EvaluationOutcome base,
+                                       List<Map<String, Object>> trace, Instant now) {
+        int invalidBidCount = 0;
         for (EvaluationDecision decision : base.decisions()) {
             if (decision.valid()) {
                 continue;
@@ -402,15 +479,30 @@ public class ExpertReviewService {
             item.put("reason", decision.reason());
             trace.add(item);
         }
+        return invalidBidCount;
+    }
+
+    /**
+     * 将当前轮标记为已确认并写入复核审计记录。
+     */
+    private void confirmReview(ExpertReview active, CurrentUser actor, Instant now,
+                               List<Map<String, Object>> trace) {
         if (reviews.markConfirmed(active.id(), actor.id(), now) != 1) {
             throw ApiException.conflict("CONCURRENT_STATE_CHANGE", "专家评审状态已变化，请重试");
         }
-        Map<String, Object> confirmDetails = new LinkedHashMap<>();
-        confirmDetails.put("roundNo", active.roundNo());
-        confirmDetails.put("evaluatedAt", now.toString());
-        confirmDetails.put("scoreTotals", trace);
-        audit.append(lotId, Actor.of(actor), AuditAction.EXPERT_REVIEW_CONFIRMED, confirmDetails);
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("roundNo", active.roundNo());
+        details.put("evaluatedAt", now.toString());
+        details.put("scoreTotals", trace);
+        audit.append(active.lotId(), Actor.of(actor), AuditAction.EXPERT_REVIEW_CONFIRMED, details);
+    }
 
+    /**
+     * 根据排名结果推进标段状态：有有效投标则定标，否则流标。
+     */
+    private void advanceLotAfterConfirm(TenderLot lot, List<ExpertScoreRanker.Candidate> ranked,
+                                        EvaluationOutcome base, int validBidCount, int invalidBidCount,
+                                        List<Map<String, Object>> trace, Instant now) {
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("ruleCode", EvaluationRules.EXPERT_SCORE_V1);
         details.put("maxPriceCents", lot.maxPriceCents());
@@ -420,29 +512,26 @@ public class ExpertReviewService {
         details.put("decisions", trace);
         if (!ranked.isEmpty()) {
             ExpertScoreRanker.Candidate winner = ranked.get(0);
-            if (lots.markEvaluatedFromExpert(lotId, now, winner.bidId(), winner.supplierOrgId(),
+            if (lots.markEvaluatedFromExpert(lot.id(), now, winner.bidId(), winner.supplierOrgId(),
                     winner.priceCents()) != 1) {
                 throw ApiException.conflict("CONCURRENT_STATE_CHANGE", "标段状态已变化，请重试");
             }
             details.put("winnerBidId", winner.bidId());
             details.put("winnerSupplierOrgId", winner.supplierOrgId());
             details.put("winningPriceCents", winner.priceCents());
-            audit.append(lotId, Actor.SYSTEM, AuditAction.LOT_EVALUATED, details);
+            audit.append(lot.id(), Actor.SYSTEM, AuditAction.LOT_EVALUATED, details);
         } else {
             String failureReason = base.failureReason() == null ? "无有效投标，项目流标" : base.failureReason();
-            if (lots.markFailedFromExpert(lotId, now, failureReason) != 1) {
+            if (lots.markFailedFromExpert(lot.id(), now, failureReason) != 1) {
                 throw ApiException.conflict("CONCURRENT_STATE_CHANGE", "标段状态已变化，请重试");
             }
             details.put("failureReason", failureReason);
-            audit.append(lotId, Actor.SYSTEM, AuditAction.LOT_FAILED, details);
+            audit.append(lot.id(), Actor.SYSTEM, AuditAction.LOT_FAILED, details);
         }
-        TenderLot updatedLot = lots.findById(lotId).orElse(lot);
-        ExpertReview updatedReview = reviews.findByLotAndRound(lotId, active.roundNo()).orElseThrow();
-        return buildView(updatedLot, panel, actor, "REVIEWER", updatedReview);
     }
 
     private ExpertReviewView buildView(TenderLot lot, LotExtension panel, CurrentUser actor,
-                                       String assignmentRole, ExpertReview review) {
+                                       ExpertAssignmentRole assignmentRole, ExpertReview review) {
         EvaluationOutcome base = evaluateBase(lot);
         Set<Long> validIds = new LinkedHashSet<>(validBidIds(base));
         List<ExpertReviewView.ValidBidView> validBids = new ArrayList<>();
@@ -454,7 +543,7 @@ public class ExpertReviewService {
         }
         List<ExpertReviewView.ScoreView> myScores = List.of();
         boolean myScored = false;
-        if ("SCORER".equals(assignmentRole)) {
+        if (assignmentRole == ExpertAssignmentRole.SCORER) {
             List<ExpertReviewView.ScoreView> own = scores.findByRoundAndExpert(lot.id(),
                             review.roundNo(), actor.id()).stream()
                     .map(s -> new ExpertReviewView.ScoreView(s.expertUserId(), actor.username(),
@@ -464,8 +553,9 @@ public class ExpertReviewService {
             myScored = !own.isEmpty();
         }
         List<ExpertReviewView.ScoreView> allScores = null;
-        boolean revealAll = "SUPERVISOR".equals(assignmentRole)
-                || ("REVIEWER".equals(assignmentRole) && review.status() != ExpertReviewStatus.PENDING);
+        boolean revealAll = assignmentRole == ExpertAssignmentRole.SUPERVISOR
+                || (assignmentRole == ExpertAssignmentRole.REVIEWER
+                        && review.status() != ExpertReviewStatus.PENDING);
         if (revealAll) {
             List<ExpertReviewView.ScoreView> rows = new ArrayList<>();
             for (ExpertScore score : scores.findByRound(lot.id(), review.roundNo())) {
@@ -479,7 +569,7 @@ public class ExpertReviewService {
                 review.roundNo(),
                 review.status().name(),
                 lot.status().name(),
-                assignmentRole,
+                assignmentRole.name(),
                 panel.expertReviewerUserId(),
                 panel.expertScorerIds().size(),
                 scores.countDistinctExperts(lot.id(), review.roundNo()),
@@ -495,22 +585,22 @@ public class ExpertReviewService {
         return users.findById(userId).map(UserAccount::username).orElse("未知专家#" + userId);
     }
 
-    private String assignmentRole(TenderLot lot, LotExtension panel, CurrentUser actor) {
+    private ExpertAssignmentRole assignmentRole(TenderLot lot, LotExtension panel, CurrentUser actor) {
         if (actor.role() == Role.SUPERVISOR) {
-            return "SUPERVISOR";
+            return ExpertAssignmentRole.SUPERVISOR;
         }
         if (actor.role() == Role.PURCHASER) {
             TenderProject project = projects.findById(lot.projectId())
                     .orElseThrow(() -> new IllegalStateException("项目不存在: " + lot.projectId()));
             ProjectAccess.requirePurchaserOwner(actor, project);
-            return "PURCHASER";
+            return ExpertAssignmentRole.PURCHASER;
         }
         if (actor.role() == Role.EXPERT) {
             if (panel.expertReviewerUserId() != null && panel.expertReviewerUserId() == actor.id()) {
-                return "REVIEWER";
+                return ExpertAssignmentRole.REVIEWER;
             }
             if (panel.expertScorerIds().contains(actor.id())) {
-                return "SCORER";
+                return ExpertAssignmentRole.SCORER;
             }
         }
         throw ApiException.forbidden("EXPERT_VIEW_FORBIDDEN", "当前账号未分配到本标段专家评审");
