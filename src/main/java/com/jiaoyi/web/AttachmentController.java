@@ -104,7 +104,8 @@ public class AttachmentController {
         AttachmentService.DownloadIntent intent = attachments.download(attachmentId, currentUser.require());
         return new AttachmentDownloadResponse(intent.url(), intent.expiresAt(),
                 intent.attachment().originalName(), intent.attachment().contentType(),
-                intent.attachment().sizeBytes(), intent.encrypted(), intent.fileKey(), intent.iv());
+                intent.attachment().sizeBytes(), intent.attachment().sha256(),
+                intent.encrypted(), intent.fileKey(), intent.iv());
     }
 
     private List<AttachmentView> toViews(List<Attachment> rows) {

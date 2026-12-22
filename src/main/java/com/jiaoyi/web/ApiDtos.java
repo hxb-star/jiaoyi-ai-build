@@ -374,12 +374,13 @@ public final class ApiDtos {
      * @param fileName 下载时使用的原始文件名
      * @param contentType 原始 MIME 类型
      * @param sizeBytes 明文文件字节数
+     * @param sha256 明文文件 SHA-256，供浏览器下载后校验
      * @param encrypted 是否为浏览器端 AES-GCM 密文
      * @param fileKey Base64 文件密钥；未加密或未开标时为 null
      * @param iv Base64 12 字节 GCM 初始化向量；未加密或未开标时为 null
      */
     public record AttachmentDownloadResponse(
-            String url, Instant expiresAt, String fileName, String contentType, long sizeBytes,
+            String url, Instant expiresAt, String fileName, String contentType, long sizeBytes, String sha256,
             boolean encrypted, String fileKey, String iv) {
     }
 }
