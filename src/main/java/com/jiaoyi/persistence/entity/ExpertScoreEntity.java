@@ -10,13 +10,20 @@ import com.baomidou.mybatisplus.annotation.TableName;
 @TableName("expert_score")
 public class ExpertScoreEntity {
 
+    /** 评分记录主键（自增）。 */
     @TableId(type = IdType.AUTO)
     private Long id;
+    /** 所属标段 ID。 */
     private Long lotId;
+    /** 所属评审轮次号。 */
     private Integer roundNo;
+    /** 评分专家用户 ID。 */
     private Long expertUserId;
+    /** 被评分投标的记录 ID。 */
     private Long bidId;
+    /** 专家评分（0～100 分）。 */
     private Integer score;
+    /** 评分提交时间（UTC）。 */
     private Instant submittedAt;
 
     public Long getId() {

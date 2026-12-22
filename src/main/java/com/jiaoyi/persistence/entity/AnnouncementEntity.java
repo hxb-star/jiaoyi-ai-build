@@ -10,14 +10,22 @@ import com.baomidou.mybatisplus.annotation.TableName;
 @TableName("announcement")
 public class AnnouncementEntity {
 
+    /** 公告记录主键（自增）。 */
     @TableId(type = IdType.AUTO)
     private Long id;
+    /** 所属标段 ID。 */
     private Long lotId;
+    /** 公告类型编码，同一标段每种类型只生成一条快照。 */
     private String announcementType;
+    /** 公告标题。 */
     private String title;
+    /** 公告正文快照。 */
     private String content;
+    /** 发布时间（UTC）。 */
     private Instant publishedAt;
+    /** 公示期截止时间（UTC）；无公示期的公告为 null。 */
     private Instant periodEndAt;
+    /** 记录创建时间（UTC）。 */
     private Instant createdAt;
 
     public Long getId() {

@@ -10,6 +10,7 @@ import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.bid.Bid;
 import com.jiaoyi.bid.BidDecryptionException;
@@ -125,9 +126,9 @@ public class OpeningService {
         details.put("sealedBids", sealed.size());
         details.put("decrypted", decrypted);
         details.put("invalid", invalid);
-        audit.append(lotId, com.jiaoyi.audit.Actor.SYSTEM, "LOT_OPENED", details);
+        audit.append(lotId, com.jiaoyi.audit.Actor.SYSTEM, AuditAction.LOT_OPENED, details);
         for (Map<String, Object> event : perBidEvents) {
-            audit.append(lotId, com.jiaoyi.audit.Actor.SYSTEM, "BID_OPENED", event);
+            audit.append(lotId, com.jiaoyi.audit.Actor.SYSTEM, AuditAction.BID_OPENED, event);
         }
 
         return new OpeningSummary(lotId, LotStatus.OPENED.name(), true, now, sealed.size(), decrypted, invalid);

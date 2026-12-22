@@ -21,6 +21,8 @@
 旁路：OPENED → FAILED（无有效投标，流标）→ ARCHIVED
 ```
 
+> 每个阶段读写的表见 [主流程与数据表对应关系](docs/主流程与数据表对应关系.md)。
+
 - **项目与标段**：采购人创建草稿、修改、发布；一个项目当前只有一个标段（`lot_no=01`），数据模型已把项目与标段分开。发布后名称、最高限价、投标截止时间、公示期、评审规则全部冻结。
 - **密封投标**：供应商在**浏览器内**用随机 AES-256 密钥加密报价，再以开标公钥包装密钥（RSA-OAEP SHA-256 / MGF1-SHA-256）。提交接口只接收密文信封；服务端从不明文接收报价，数据库 `bid_revision` 没有价格列。开标前任何 API 都不返回价格或他人投标回执。
 - **版本与撤回**：截止前可撤回、重新提交，形成不可变新版本，旧版本永久保留；开标只解密当前版本，撤回或旧版本不参与。
@@ -353,6 +355,7 @@ jiaoyi-ai-build/
 ├─ pom.xml                               JDK 17 / Spring Boot 3.5.15 / MyBatis-Plus 3.5.17 / MySQL Connector/J 8.0.33
 ├─ README.md
 ├─ docs/
+│  ├─ 主流程与数据表对应关系.md               主流程各阶段用到的表与反查清单
 │  ├─ superpowers/plans/2026-12-18-phase1-mvp.md   第一阶段实现计划
 │  ├─ superpowers/plans/2026-12-19-phase2-governance.md  第二阶段实现计划
 │  ├─ superpowers/specs/2026-12-19-phase2-governance-design.md  第二阶段设计

@@ -10,21 +10,36 @@ import com.baomidou.mybatisplus.annotation.TableName;
 @TableName("finance_bond")
 public class FinanceBondEntity {
 
+    /** 担保记录主键（自增） */
     @TableId(type = IdType.AUTO)
     private Long id;
+    /** 担保编号（业务单号，以 BD- 开头） */
     private String bondNo;
+    /** 标段 ID */
     private Long lotId;
+    /** 供应商组织 ID（同一标段同一供应商仅允许一笔担保） */
     private Long supplierOrgId;
+    /** 担保类型，对应 BondType：CASH 现金保证金 / GUARANTEE 银行保函 */
     private String bondType;
+    /** 担保金额，单位：分 */
     private Long amountCents;
+    /** 担保状态，对应 BondStatus：PENDING / ACTIVE / RELEASED / FORFEITED / FAILED */
     private String status;
+    /** 外部通道，对应 FinanceChannel：现金走 PAY，保函走 BANK */
     private String channel;
+    /** 保函有效期（仅银行保函有值，可为空） */
     private Instant validUntil;
+    /** 创建人（申请担保的供应商用户）ID */
     private Long createdBy;
+    /** 创建时间 */
     private Instant createdAt;
+    /** 最后更新时间 */
     private Instant updatedAt;
+    /** 激活（生效）时间，可为空 */
     private Instant activatedAt;
+    /** 关闭时间：担保失败、解除或没收时写入，可为空 */
     private Instant closedAt;
+    /** 结算/关闭原因：担保失败、解除或没收时的说明，可为空 */
     private String settlementReason;
 
     public Long getId() {

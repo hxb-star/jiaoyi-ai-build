@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.jiaoyi.audit.Actor;
+import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.announcement.AnnouncementService;
 import com.jiaoyi.common.ApiException;
@@ -66,7 +67,7 @@ public class PublicityService {
         details.put("publicityStartedAt", now.toString());
         details.put("publicityEndAt", end.toString());
         details.put("publicitySeconds", lot.publicitySeconds());
-        audit.append(lotId, Actor.SYSTEM, "CANDIDATE_PUBLICITY_STARTED", details);
+        audit.append(lotId, Actor.SYSTEM, AuditAction.CANDIDATE_PUBLICITY_STARTED, details);
         announcements.announceCandidate(lot, end, now);
         return new PublicitySummary(lotId, LotStatus.PUBLICITY.name(), true, end);
     }

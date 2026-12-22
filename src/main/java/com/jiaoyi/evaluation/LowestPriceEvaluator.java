@@ -22,6 +22,7 @@ public class LowestPriceEvaluator {
         if (maxPriceCents <= 0) {
             throw new IllegalArgumentException("最高限价必须大于 0");
         }
+        // 无效的评审结论集合
         List<EvaluationDecision> invalid = new ArrayList<>();
         for (OpeningCandidate c : candidates) {
             if (!c.payloadValid()) {
@@ -37,6 +38,7 @@ public class LowestPriceEvaluator {
             }
         }
 
+        // 定义排序规则, 升序
         Comparator<OpeningCandidate> order = Comparator
                 .comparing(OpeningCandidate::priceCents)
                 .thenComparing(OpeningCandidate::submittedAt)

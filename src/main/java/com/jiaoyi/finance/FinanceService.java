@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.jiaoyi.audit.Actor;
+import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.auth.CurrentUser;
 import com.jiaoyi.auth.Role;
@@ -99,7 +100,7 @@ public class FinanceService {
         details.put("orderNo", orderNo);
         details.put("purpose", FinanceOrderPurpose.ACTIVATE.name());
         details.put("createdAt", now.toString());
-        audit.append(lotId, Actor.of(actor), "BID_BOND_CREATED", details);
+        audit.append(lotId, Actor.of(actor), AuditAction.BID_BOND_CREATED, details);
         return detailsOf(finance.findBondById(bondId)
                 .orElseThrow(() -> new IllegalStateException("新建担保不可读")));
     }

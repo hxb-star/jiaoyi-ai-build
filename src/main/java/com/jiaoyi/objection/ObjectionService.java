@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.jiaoyi.audit.Actor;
+import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.auth.CurrentUser;
 import com.jiaoyi.auth.Role;
@@ -83,7 +84,8 @@ public class ObjectionService {
         details.put("supplierOrgId", actor.orgId());
         details.put("filedAt", now.toString());
         audit.append(lotId, Actor.of(actor),
-                type == ObjectionCaseType.OBJECTION ? "OBJECTION_FILED" : "COMPLAINT_FILED", details);
+                type == ObjectionCaseType.OBJECTION
+                        ? AuditAction.OBJECTION_FILED : AuditAction.COMPLAINT_FILED, details);
         return cases.findById(caseId).orElseThrow();
     }
 
@@ -132,7 +134,7 @@ public class ObjectionService {
         details.put("decidedAt", now.toString());
         audit.append(lot.id(), Actor.of(actor),
                 current.caseType() == ObjectionCaseType.OBJECTION
-                        ? "OBJECTION_DECIDED" : "COMPLAINT_DECIDED", details);
+                        ? AuditAction.OBJECTION_DECIDED : AuditAction.COMPLAINT_DECIDED, details);
         return cases.findById(caseId).orElseThrow();
     }
 

@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.jiaoyi.audit.Actor;
+import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.auth.CurrentUser;
 import com.jiaoyi.common.ApiException;
@@ -196,7 +197,7 @@ public class FinanceSettlementService {
         details.put("amountCents", bond.amountCents());
         details.put("reason", reason);
         details.put("requestedAt", now.toString());
-        audit.append(bond.lotId(), actor, "BOND_SETTLEMENT_REQUESTED", details);
+        audit.append(bond.lotId(), actor, AuditAction.BOND_SETTLEMENT_REQUESTED, details);
         return finance.findOrderByOrderNo(orderNo).orElseThrow();
     }
 

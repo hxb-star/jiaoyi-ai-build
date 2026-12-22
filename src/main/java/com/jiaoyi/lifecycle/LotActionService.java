@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.jiaoyi.audit.Actor;
+import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.announcement.AnnouncementService;
 import com.jiaoyi.auth.CurrentUser;
@@ -81,7 +82,7 @@ public class LotActionService {
         details.put("awardPriceCents", lot.candidatePriceCents());
         details.put("awardedAt", now.toString());
         details.put("publicityEndAt", lot.publicityEndAt().toString());
-        audit.append(lotId, Actor.of(actor), "LOT_AWARDED", details);
+        audit.append(lotId, Actor.of(actor), AuditAction.LOT_AWARDED, details);
         TenderLot awardedLot = lots.findById(lotId).orElse(lot);
         announcements.announceAward(awardedLot, now);
         financeSettlement.requestAwardSettlements(lotId, now, Actor.of(actor), actor.id());
@@ -116,7 +117,7 @@ public class LotActionService {
         details.put("reason", reason);
         details.put("previousStatus", LotStatus.PUBLICITY.name());
         details.put("terminatedAt", now.toString());
-        audit.append(lotId, Actor.of(actor), "LOT_TERMINATED", details);
+        audit.append(lotId, Actor.of(actor), AuditAction.LOT_TERMINATED, details);
         financeSettlement.requestTerminationSettlements(lotId, now, Actor.of(actor), actor.id());
     }
 }

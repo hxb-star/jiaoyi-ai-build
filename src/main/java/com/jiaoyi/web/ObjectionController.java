@@ -73,15 +73,50 @@ public class ObjectionController {
                 c.updatedAt());
     }
 
+    /**
+     * 提交异议或投诉的请求体。
+     *
+     * @param caseType 案件类型编码：OBJECTION（异议）或 COMPLAINT（投诉）
+     * @param title 案件标题，去除首尾空白后 2～200 个字符
+     * @param content 案件内容，去除首尾空白后 5～2000 个字符
+     */
     public record ObjectionFileRequest(String caseType, String title, String content) {
     }
 
+    /**
+     * 处理异议或投诉的请求体。
+     *
+     * @param decision 处理决定编码，只能为 REJECTED（驳回）或 UPHELD（成立）
+     * @param note 处理意见，去除首尾空白后非空且最多 1000 个字符
+     */
     public record ObjectionDecisionRequest(String decision, String note) {
     }
 
+    /**
+     * 终止采购（流标）的请求体。
+     *
+     * @param reason 终止原因，去除首尾空白后非空且最多 500 个字符
+     */
     public record TerminateRequest(String reason) {
     }
 
+    /**
+     * 异议/投诉案件展示视图，附带供应商名称。
+     *
+     * @param id 案件记录 ID
+     * @param lotId 关联标段 ID
+     * @param supplierOrgId 提交案件的供应商组织 ID
+     * @param supplierName 提交案件的供应商名称
+     * @param caseType 案件类型编码：OBJECTION 或 COMPLAINT
+     * @param title 案件标题
+     * @param content 案件正文
+     * @param status 案件状态编码：OPEN、REJECTED 或 UPHELD
+     * @param decisionNote 处理决定说明；尚未处理时为 null
+     * @param decidedBy 处理人用户 ID；尚未处理时为 null
+     * @param decidedAt 处理时间（UTC）；尚未处理时为 null
+     * @param createdAt 创建时间（UTC）
+     * @param updatedAt 最后更新时间（UTC）
+     */
     public record ObjectionView(
             long id, long lotId, long supplierOrgId, String supplierName, String caseType,
             String title, String content, String status, String decisionNote, Long decidedBy,

@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.jiaoyi.audit.Actor;
+import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.bid.BidRepository;
 import com.jiaoyi.bid.BidRevision;
@@ -120,7 +121,7 @@ public class EvaluationService {
             details.put("winnerBidId", outcome.winnerBidId());
             details.put("winnerSupplierOrgId", outcome.winnerSupplierOrgId());
             details.put("winningPriceCents", outcome.winningPriceCents());
-            audit.append(lotId, Actor.SYSTEM, "LOT_EVALUATED", details);
+            audit.append(lotId, Actor.SYSTEM, AuditAction.LOT_EVALUATED, details);
             return new EvaluationSummary(lotId, LotStatus.EVALUATED.name(), true, outcome.winnerBidId(),
                     outcome.winnerSupplierOrgId(), outcome.winningPriceCents(), null);
         }
@@ -129,7 +130,7 @@ public class EvaluationService {
             throw ApiException.conflict("CONCURRENT_STATE_CHANGE", "标段状态已变化，请重试");
         }
         details.put("failureReason", outcome.failureReason());
-        audit.append(lotId, Actor.SYSTEM, "LOT_FAILED", details);
+        audit.append(lotId, Actor.SYSTEM, AuditAction.LOT_FAILED, details);
         return new EvaluationSummary(lotId, LotStatus.FAILED.name(), true, null, null, null,
                 outcome.failureReason());
     }

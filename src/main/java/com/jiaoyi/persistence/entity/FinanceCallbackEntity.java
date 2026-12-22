@@ -10,16 +10,26 @@ import com.baomidou.mybatisplus.annotation.TableName;
 @TableName("finance_callback")
 public class FinanceCallbackEntity {
 
+    /** 回调事件记录主键（自增）。 */
     @TableId(type = IdType.AUTO)
     private Long id;
+    /** 回调来源通道编码：PAY 或 BANK。 */
     private String channel;
+    /** 外部通道提供的事件唯一标识，与 channel 组合唯一。 */
     private String eventId;
+    /** 回调原始请求体的 SHA-256 摘要，用于校验重放原文是否一致。 */
     private String bodySha256;
+    /** 回调事件类型编码；报文无效时可为 null。 */
     private String eventType;
+    /** 回调关联的担保订单编号；报文无效时可为 null。 */
     private String orderNo;
+    /** 处理结果摘要编码：APPLIED、IGNORED 或 REJECTED。 */
     private String outcome;
+    /** 首次处理时返回给通道的 HTTP 状态码。 */
     private Integer responseStatus;
+    /** 首次处理时保存的响应体，用于原文一致重放。 */
     private String responseBody;
+    /** 回调处理完成时间（UTC）。 */
     private Instant processedAt;
 
     public Long getId() {

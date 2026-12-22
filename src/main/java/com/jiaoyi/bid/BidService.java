@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.jiaoyi.audit.Actor;
+import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.auth.CurrentUser;
 import com.jiaoyi.auth.Role;
@@ -137,7 +138,7 @@ public class BidService {
         details.put("previousVersion", bid.currentVersion());
         details.put("ciphertextSha256", ciphertextSha256);
         details.put("submittedAt", now.toString());
-        audit.append(lotId, Actor.of(actor), "BID_SEALED", details);
+        audit.append(lotId, Actor.of(actor), AuditAction.BID_SEALED, details);
 
         return new BidReceipt(bid.id(), lotId, nextVersion, ciphertextSha256, now);
     }
@@ -168,7 +169,7 @@ public class BidService {
         details.put("supplierOrgId", actor.orgId());
         details.put("withdrawnVersion", bid.currentVersion());
         details.put("withdrawnAt", now.toString());
-        audit.append(lotId, Actor.of(actor), "BID_WITHDRAWN", details);
+        audit.append(lotId, Actor.of(actor), AuditAction.BID_WITHDRAWN, details);
     }
 
     private static void requireSupplier(CurrentUser actor) {

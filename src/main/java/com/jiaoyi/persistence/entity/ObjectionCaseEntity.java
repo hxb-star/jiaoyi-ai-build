@@ -10,19 +10,32 @@ import com.baomidou.mybatisplus.annotation.TableName;
 @TableName("objection_case")
 public class ObjectionCaseEntity {
 
+    /** 案件记录主键（自增）。 */
     @TableId(type = IdType.AUTO)
     private Long id;
+    /** 关联标段 ID。 */
     private Long lotId;
+    /** 提出异议或投诉的供应商组织 ID。 */
     private Long supplierOrgId;
+    /** 提交人用户 ID。 */
     private Long createdBy;
+    /** 案件类型编码：OBJECTION（异议）或 COMPLAINT（投诉）。 */
     private String caseType;
+    /** 案件标题。 */
     private String title;
+    /** 案件正文。 */
     private String content;
+    /** 案件状态编码：OPEN、REJECTED 或 UPHELD。 */
     private String status;
+    /** 处理决定说明；尚未处理时为 null。 */
     private String decisionNote;
+    /** 作出处理的用户 ID；尚未处理时为 null。 */
     private Long decidedBy;
+    /** 处理时间（UTC）；尚未处理时为 null。 */
     private Instant decidedAt;
+    /** 创建时间（UTC）。 */
     private Instant createdAt;
+    /** 最后更新时间（UTC）。 */
     private Instant updatedAt;
 
     public Long getId() {

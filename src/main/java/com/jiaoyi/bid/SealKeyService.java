@@ -42,6 +42,12 @@ public class SealKeyService {
     private final String keyId;
     private final String publicKeyBase64;
 
+    /**
+     * 在单体多实例部署下,不同实例间的keyId仍然相同,因为用同一份私钥生成出来的公钥的值是完全相同的
+     * 前提是ephemeral为false,不随机生成私钥公钥
+     * @param privateKeyPath
+     * @param ephemeral
+     */
     public SealKeyService(
             @Value("${app.seal.private-key-path:.local/seal-key.pem}") String privateKeyPath,
             @Value("${app.seal.generate-ephemeral:false}") boolean ephemeral) {
@@ -100,6 +106,7 @@ public class SealKeyService {
         if (!(privateKey instanceof RSAPrivateCrtKey crt)) {
             throw new GeneralSecurityException("密封私钥必须为 RSA CRT PKCS#8 格式");
         }
+        // 从加载的 RSA 私钥反推出对应的公钥对象
         RSAPublicKey publicKey = (RSAPublicKey) factory.generatePublic(
                 new RSAPublicKeySpec(crt.getModulus(), crt.getPublicExponent()));
         return new KeyPair(publicKey, privateKey);

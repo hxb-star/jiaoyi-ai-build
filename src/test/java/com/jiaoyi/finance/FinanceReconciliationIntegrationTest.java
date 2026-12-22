@@ -177,6 +177,15 @@ class FinanceReconciliationIntegrationTest extends IntegrationTestBase {
         throw new AssertionError("对账结果缺少订单 " + orderNo);
     }
 
+    /**
+     * 对账分类集成测试预置的四笔内部订单及对账基准时间。
+     *
+     * @param matchedNo 金额与状态均匹配的订单编号
+     * @param amountMismatchNo 金额不匹配的订单编号
+     * @param statusMismatchNo 可用于验证状态差异的订单编号
+     * @param internalOnlyNo 仅内部存在、对账单未包含的订单编号
+     * @param asOf 晚于四笔订单创建时间的对账基准时间
+     */
     private record PreparedOrders(String matchedNo, String amountMismatchNo, String statusMismatchNo,
                                   String internalOnlyNo, Instant asOf) {
     }

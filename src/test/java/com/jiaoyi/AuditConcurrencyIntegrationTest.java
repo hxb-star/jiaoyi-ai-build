@@ -16,6 +16,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.jiaoyi.audit.Actor;
+import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.audit.AuditVerification;
 import com.jiaoyi.support.IntegrationTestBase;
@@ -38,7 +39,7 @@ class AuditConcurrencyIntegrationTest extends IntegrationTestBase {
                     tx.executeWithoutResult(status -> {
                         Map<String, Object> details = new LinkedHashMap<>();
                         details.put("index", index);
-                        auditService.append(1L, Actor.SYSTEM, "CONCURRENT_VERIFY_TEST", details);
+                        auditService.append(1L, Actor.SYSTEM, AuditAction.BID_SEALED, details);
                     });
                     Thread.sleep(1);
                 }

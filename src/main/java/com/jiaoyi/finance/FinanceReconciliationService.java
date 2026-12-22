@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jiaoyi.audit.Actor;
+import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.auth.CurrentUser;
 import com.jiaoyi.auth.Role;
@@ -138,7 +139,8 @@ public class FinanceReconciliationService {
         details.put("totalExternal", lines.size());
         details.put("matchedCount", matched);
         details.put("diffCount", diff);
-        audit.appendEntity("RECONCILIATION", batchId, Actor.of(actor), "RECONCILIATION_COMPLETED", details);
+        audit.appendEntity("RECONCILIATION", batchId, Actor.of(actor),
+                AuditAction.RECONCILIATION_COMPLETED, details);
         return new ReconciliationBatch(batchId, channel.name(), asOf, actor.id(), now,
                 internalOrders.size(), lines.size(), matched, diff, List.copyOf(items));
     }

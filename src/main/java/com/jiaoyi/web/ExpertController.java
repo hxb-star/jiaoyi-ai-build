@@ -70,21 +70,57 @@ public class ExpertController {
         return new ExpertUserView(user.id(), user.username(), user.displayName());
     }
 
+    /**
+     * 可供采购人选择的启用专家账号视图。
+     *
+     * @param id 用户 ID
+     * @param username 登录用户名
+     * @param displayName 用户显示名称
+     */
     public record ExpertUserView(long id, String username, String displayName) {
     }
 
+    /**
+     * 配置标段专家面板的请求体。
+     *
+     * @param scorerUserIds 3 名不同且启用的评分专家用户 ID 列表
+     * @param reviewerUserId 与评分专家不同且启用的复核专家用户 ID
+     */
     public record ExpertPanelRequest(List<Long> scorerUserIds, Long reviewerUserId) {
     }
 
+    /**
+     * 专家面板配置结果响应。
+     *
+     * @param lotId 标段 ID
+     * @param reviewerUserId 复核专家用户 ID
+     * @param scorerUserIds 评分专家用户 ID 列表
+     */
     public record ExpertPanelView(long lotId, Long reviewerUserId, List<Long> scorerUserIds) {
     }
 
+    /**
+     * 评分专家提交本轮评分的请求体。
+     *
+     * @param roundNo 目标评审轮次号，必须等于当前活动轮次
+     * @param scores 评分项列表，必须且只能覆盖本轮全部有效投标
+     */
     public record SubmitScoresRequest(Integer roundNo, List<ScoreInput> scores) {
     }
 
+    /**
+     * 复核专家退回重评的请求体。
+     *
+     * @param reason 退回原因，去除首尾空白后不能为空且最多 500 个字符
+     */
     public record ReturnRequest(String reason) {
     }
 
+    /**
+     * 复核专家确认评审结果的请求体。
+     *
+     * @param roundNo 要确认的评审轮次号，必须等于当前活动轮次
+     */
     public record ConfirmRequest(Integer roundNo) {
     }
 }

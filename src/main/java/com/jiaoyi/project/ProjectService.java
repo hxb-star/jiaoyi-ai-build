@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.jiaoyi.audit.Actor;
+import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.auth.CurrentUser;
 import com.jiaoyi.auth.Role;
@@ -86,7 +87,7 @@ public class ProjectService {
         details.put("publicitySeconds", draft.publicitySeconds());
         details.put("evaluationRule", draft.evaluationRule());
         details.put("bidBondCents", draft.bidBondCents());
-        audit.append(lotId, Actor.of(actor), "PROJECT_CREATED", details);
+        audit.append(lotId, Actor.of(actor), AuditAction.PROJECT_CREATED, details);
         return lotId;
     }
 
@@ -117,7 +118,7 @@ public class ProjectService {
         details.put("publicitySeconds", draft.publicitySeconds());
         details.put("evaluationRule", draft.evaluationRule());
         details.put("bidBondCents", draft.bidBondCents());
-        audit.append(lotId, Actor.of(actor), "DRAFT_UPDATED", details);
+        audit.append(lotId, Actor.of(actor), AuditAction.DRAFT_UPDATED, details);
     }
 
     @Transactional
@@ -147,7 +148,7 @@ public class ProjectService {
         details.put("maxPriceCents", lot.maxPriceCents());
         details.put("publicitySeconds", lot.publicitySeconds());
         details.put("evaluationRule", lot.evaluationRule());
-        audit.append(lotId, Actor.of(actor), "LOT_PUBLISHED", details);
+        audit.append(lotId, Actor.of(actor), AuditAction.LOT_PUBLISHED, details);
     }
 
     private static ValidDraft validate(ProjectDraftCommand command, Instant now) {
@@ -213,6 +214,17 @@ public class ProjectService {
         return account != null && account.role() == Role.EXPERT && account.enabled();
     }
 
+    /**
+     * 校验并归一化后的项目草稿，用于持久化及写入审计明细。
+     *
+     * @param name 去除首尾空白后的项目名称
+     * @param description 去除首尾空白后的项目概况，空值为空字符串
+     * @param maxPriceCents 最高限价（分），已校验大于 0
+     * @param bidDeadline 投标截止时间（UTC），已校验晚于当前时间
+     * @param publicitySeconds 中标候选人公示时长（秒），已校验在 1 秒到 365 天之间
+     * @param evaluationRule 归一化后的评审规则编码
+     * @param bidBondCents 归一化后的投标担保金额（分），空值为 0，已校验不超过最高限价
+     */
     private record ValidDraft(String name, String description, long maxPriceCents, Instant bidDeadline,
                               long publicitySeconds, String evaluationRule, long bidBondCents) {
     }

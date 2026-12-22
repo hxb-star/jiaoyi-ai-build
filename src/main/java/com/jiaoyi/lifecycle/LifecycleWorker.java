@@ -108,6 +108,15 @@ public class LifecycleWorker {
         return new TickSummary(opened, evaluated, publicityStarted, expertReviewStarted, failed);
     }
 
+    /**
+     * 单轮到期工作调度的执行计数摘要。
+     *
+     * @param opened 本轮成功开标并发生状态迁移的标段数
+     * @param evaluated 本轮完成最低价自动评审并发生状态迁移的标段数
+     * @param publicityStarted 本轮成功开始公示并发生状态迁移的标段数
+     * @param expertReviewStarted 本轮成功建立专家评审轮次的标段数
+     * @param failed 本轮捕获异常并留待重试的任务项次数
+     */
     public record TickSummary(int opened, int evaluated, int publicityStarted,
                               int expertReviewStarted, int failed) {
         /** 兼容第一阶段只关心开标/自动评审/公示/失败的测试与调用方。 */

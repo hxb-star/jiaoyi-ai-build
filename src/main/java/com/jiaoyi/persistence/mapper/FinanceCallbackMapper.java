@@ -12,9 +12,9 @@ public interface FinanceCallbackMapper extends BaseMapper<FinanceCallbackEntity>
 
     /**
      * 以唯一键 (channel,event_id) 抢占事件处理权。并发重复回调时只有第一个事务能插入成功，
-     * 后到事务在唯一锁上等待后返回 0，再读取首次事务提交的响应。
+     * 后到事务会抛出唯一键冲突异常，由仓储层转换为返回 0 并读取首次事务提交的响应。
      */
-    @Insert("INSERT IGNORE INTO finance_callback "
+    @Insert("INSERT INTO finance_callback "
             + "(channel, event_id, body_sha256, event_type, order_no, outcome, response_status, response_body, processed_at) "
             + "VALUES (#{channel}, #{eventId}, #{bodySha256}, NULL, NULL, 'PROCESSING', 500, '{}', #{processedAt})")
     int claimEvent(@Param("channel") String channel, @Param("eventId") String eventId,

@@ -26,10 +26,13 @@ public enum LotStatus {
     /** 流标：无有效投标或评审未产生中标候选人，可继续归档。 */
     FAILED;
 
+    /** 已披露开标结果的标段状态集合。 */
     private static final Set<LotStatus> OPENING_DISCLOSED =
             EnumSet.of(OPENED, EXPERT_REVIEW, EVALUATED, PUBLICITY, AWARDED, ARCHIVED, FAILED);
+    /** 已披露评审结果的标段状态集合。 */
     private static final Set<LotStatus> EVALUATION_DISCLOSED =
             EnumSet.of(EVALUATED, PUBLICITY, AWARDED, ARCHIVED, FAILED);
+    /** 可披露中标候选人的标段状态集合，即已进入公示及之后的状态。 */
     private static final Set<LotStatus> AFTER_PUBLICITY =
             EnumSet.of(PUBLICITY, AWARDED, ARCHIVED);
 

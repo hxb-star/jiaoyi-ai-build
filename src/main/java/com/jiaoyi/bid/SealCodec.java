@@ -99,6 +99,7 @@ public class SealCodec {
             Cipher aes = Cipher.getInstance("AES/GCM/NoPadding");
             aes.init(Cipher.DECRYPT_MODE, new SecretKeySpec(rawKey, "AES"), new GCMParameterSpec(GCM_TAG_BITS, iv));
             byte[] plaintext = aes.doFinal(ciphertext);
+            // 用完立即擦除内存中的 AES 数据密钥
             Arrays.fill(rawKey, (byte) 0);
             if (plaintext.length > MAX_PLAINTEXT_BYTES) {
                 throw new BidDecryptionException("投标文件明文超过大小限制");

@@ -21,6 +21,15 @@ public class ExpertScoreRanker {
         return ranked;
     }
 
+    /**
+     * 专家评标排序候选项，包含计算总分与打破并列所需的业务事实。
+     *
+     * @param bidId 投标记录 ID，作为最终并列排序键
+     * @param supplierOrgId 投标供应商组织 ID
+     * @param priceCents 投标报价（分）
+     * @param submittedAt 对应投标版本的提交时间（UTC）
+     * @param scoreSum 该投标获得的专家评分总和
+     */
     public record Candidate(long bidId, long supplierOrgId, long priceCents, Instant submittedAt,
                             long scoreSum) {
     }

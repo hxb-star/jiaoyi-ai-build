@@ -16,6 +16,12 @@ import com.jiaoyi.persistence.mapper.AuditLogMapper;
 @Repository
 public class AuditRepository {
 
+    /**
+     * 审计哈希链链头快照。
+     *
+     * @param lastSeq 最新一条审计记录的序号
+     * @param lastHash 最新一条审计记录的哈希，即下一条记录的 prev_hash
+     */
     public record ChainHead(long lastSeq, String lastHash) {
     }
 

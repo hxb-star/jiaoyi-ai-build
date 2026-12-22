@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.jiaoyi.audit.Actor;
+import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.auth.CurrentUser;
 import com.jiaoyi.auth.Role;
@@ -126,7 +127,7 @@ public class ExpertReviewService {
         details.put("reviewerUserId", reviewerUserId);
         details.put("scorerUserIds", scorerUserIds);
         details.put("configuredAt", now.toString());
-        audit.append(lotId, Actor.of(actor), "EXPERT_PANEL_CONFIGURED", details);
+        audit.append(lotId, Actor.of(actor), AuditAction.EXPERT_PANEL_CONFIGURED, details);
         return new ExpertPanel(lotId, reviewerUserId, List.copyOf(scorerUserIds));
     }
 
@@ -158,7 +159,7 @@ public class ExpertReviewService {
             if (lots.markFailed(lotId, now, base.failureReason()) != 1) {
                 throw ApiException.conflict("CONCURRENT_STATE_CHANGE", "标段状态已变化，请重试");
             }
-            audit.append(lotId, Actor.SYSTEM, "LOT_FAILED", failureDetails(lot, base, now));
+            audit.append(lotId, Actor.SYSTEM, AuditAction.LOT_FAILED, failureDetails(lot, base, now));
             return true;
         }
         if (lots.markExpertReview(lotId, now) != 1) {
@@ -171,7 +172,7 @@ public class ExpertReviewService {
         details.put("reviewerUserId", panel.expertReviewerUserId());
         details.put("validBidIds", validBidIds(base));
         details.put("startedAt", now.toString());
-        audit.append(lotId, Actor.SYSTEM, "EXPERT_REVIEW_STARTED", details);
+        audit.append(lotId, Actor.SYSTEM, AuditAction.EXPERT_REVIEW_STARTED, details);
         return true;
     }
 
@@ -246,7 +247,7 @@ public class ExpertReviewService {
         details.put("expertUserId", actor.id());
         details.put("bidCount", given.size());
         details.put("submittedAt", now.toString());
-        audit.append(lotId, Actor.of(actor), "EXPERT_SCORES_SUBMITTED", details);
+        audit.append(lotId, Actor.of(actor), AuditAction.EXPERT_SCORES_SUBMITTED, details);
 
         int submittedExperts = scores.countDistinctExperts(lotId, roundNo);
         if (submittedExperts >= panel.expertScorerIds().size()) {
@@ -257,7 +258,7 @@ public class ExpertReviewService {
             ready.put("roundNo", roundNo);
             ready.put("submittedExperts", submittedExperts);
             ready.put("readyAt", now.toString());
-            audit.append(lotId, Actor.SYSTEM, "EXPERT_REVIEW_READY", ready);
+            audit.append(lotId, Actor.SYSTEM, AuditAction.EXPERT_REVIEW_READY, ready);
         }
         return buildView(lot, panel, actor, "SCORER", reviews.findActive(lotId).orElse(active));
     }
@@ -297,7 +298,7 @@ public class ExpertReviewService {
         details.put("nextRoundNo", nextRound);
         details.put("reason", reason);
         details.put("returnedAt", now.toString());
-        audit.append(lotId, Actor.of(actor), "EXPERT_REVIEW_RETURNED", details);
+        audit.append(lotId, Actor.of(actor), AuditAction.EXPERT_REVIEW_RETURNED, details);
         ExpertReview next = reviews.findByLotAndRound(lotId, nextRound).orElseThrow();
         return buildView(lot, panel, actor, "REVIEWER", next);
     }
@@ -408,7 +409,7 @@ public class ExpertReviewService {
         confirmDetails.put("roundNo", active.roundNo());
         confirmDetails.put("evaluatedAt", now.toString());
         confirmDetails.put("scoreTotals", trace);
-        audit.append(lotId, Actor.of(actor), "EXPERT_REVIEW_CONFIRMED", confirmDetails);
+        audit.append(lotId, Actor.of(actor), AuditAction.EXPERT_REVIEW_CONFIRMED, confirmDetails);
 
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("ruleCode", EvaluationRules.EXPERT_SCORE_V1);
@@ -426,14 +427,14 @@ public class ExpertReviewService {
             details.put("winnerBidId", winner.bidId());
             details.put("winnerSupplierOrgId", winner.supplierOrgId());
             details.put("winningPriceCents", winner.priceCents());
-            audit.append(lotId, Actor.SYSTEM, "LOT_EVALUATED", details);
+            audit.append(lotId, Actor.SYSTEM, AuditAction.LOT_EVALUATED, details);
         } else {
             String failureReason = base.failureReason() == null ? "无有效投标，项目流标" : base.failureReason();
             if (lots.markFailedFromExpert(lotId, now, failureReason) != 1) {
                 throw ApiException.conflict("CONCURRENT_STATE_CHANGE", "标段状态已变化，请重试");
             }
             details.put("failureReason", failureReason);
-            audit.append(lotId, Actor.SYSTEM, "LOT_FAILED", details);
+            audit.append(lotId, Actor.SYSTEM, AuditAction.LOT_FAILED, details);
         }
         TenderLot updatedLot = lots.findById(lotId).orElse(lot);
         ExpertReview updatedReview = reviews.findByLotAndRound(lotId, active.roundNo()).orElseThrow();

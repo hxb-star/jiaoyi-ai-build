@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.jiaoyi.audit.Actor;
+import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.common.ApiException;
 import com.jiaoyi.lot.TenderLot;
@@ -82,7 +83,7 @@ public class AnnouncementService {
         if (periodEndAt != null) {
             details.put("periodEndAt", periodEndAt.toString());
         }
-        audit.append(lotId, Actor.SYSTEM, "ANNOUNCEMENT_PUBLISHED", details);
+        audit.append(lotId, Actor.SYSTEM, AuditAction.ANNOUNCEMENT_PUBLISHED, details);
         return announcements.findById(id).orElseThrow();
     }
 

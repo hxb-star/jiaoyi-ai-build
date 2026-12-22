@@ -26,7 +26,7 @@ public class EvaluationResultEntity {
     private String outcome;
     /** 参与评审的报价（分），无效时可为空。 */
     private Long priceCents;
-    /** 无效或落选原因。 */
+    /** 评审原因说明：无效或落选原因、专家评分汇总等，可为 null。 */
     private String reason;
     /** 排名序号，从 1 开始，可为空。 */
     private Integer rankNo;

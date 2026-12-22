@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Repository;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -208,9 +209,14 @@ public class FinanceRepository {
         return Optional.ofNullable(entity).map(FinanceRepository::toCallback);
     }
 
-    /** 抢占事件唯一键，返回 1 表示本事务是该事件首个处理者。 */
+    /** 抢占事件唯一键，返回 1 表示本事务是该事件首个处理者；唯一键冲突说明已被其他事务抢占，返回 0。 */
     public int claimCallback(String channel, String eventId, String bodySha256, Instant now) {
-        return callbacks.claimEvent(channel, eventId, bodySha256, now);
+        try {
+            return callbacks.claimEvent(channel, eventId, bodySha256, now);
+        } catch (DuplicateKeyException e) {
+            // 表上只有 (channel,event_id) 唯一键，冲突即事件已被抢占
+            return 0;
+        }
     }
 
     public int finishCallback(String channel, String eventId, String eventType, String orderNo,

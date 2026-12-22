@@ -10,16 +10,26 @@ import com.baomidou.mybatisplus.annotation.TableName;
 @TableName("reconciliation_batch")
 public class ReconciliationBatchEntity {
 
+    /** 对账批次主键（自增）。 */
     @TableId(type = IdType.AUTO)
     private Long id;
+    /** 被对账的通道编码：PAY 或 BANK。 */
     private String channel;
+    /** 对账基准时间（UTC）。 */
     private Instant asOf;
+    /** 提交该批次的监管用户 ID。 */
     private Long createdBy;
+    /** 批次创建时间（UTC）。 */
     private Instant createdAt;
+    /** 内部订单总笔数。 */
     private Integer totalInternal;
+    /** 外部对账单总笔数。 */
     private Integer totalExternal;
+    /** 对账一致的笔数。 */
     private Integer matchedCount;
+    /** 存在差异的笔数。 */
     private Integer diffCount;
+    /** 逐笔对账结果列表序列化后的 JSON。 */
     private String itemsJson;
 
     public Long getId() {

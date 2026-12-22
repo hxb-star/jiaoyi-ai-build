@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jiaoyi.audit.Actor;
+import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.announcement.AnnouncementRepository;
 import com.jiaoyi.auth.CurrentUser;
@@ -138,7 +139,7 @@ public class ArchiveService {
         details.put("previousStatus", lot.status().name());
         details.put("snapshotSha256", snapshotSha256);
         details.put("auditHeadHashBeforeArchive", auditHeadBeforeArchive);
-        audit.append(lotId, Actor.of(actor), "LOT_ARCHIVED", details);
+        audit.append(lotId, Actor.of(actor), AuditAction.LOT_ARCHIVED, details);
         return new ArchiveRecord(lotId, snapshotJson, snapshotSha256, auditHeadBeforeArchive, actor.id(), now);
     }
 }
