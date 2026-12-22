@@ -1,0 +1,133 @@
+package com.jiaoyi.attachment;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+
+import org.springframework.stereotype.Repository;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.jiaoyi.persistence.entity.AttachmentEntity;
+import com.jiaoyi.persistence.mapper.AttachmentMapper;
+
+/**
+ * 附件元数据仓储：所有状态迁移都带“期望当前状态”条件，避免并发重复迁移。
+ */
+@Repository
+public class AttachmentRepository {
+
+    private final AttachmentMapper attachments;
+
+    public AttachmentRepository(AttachmentMapper attachments) {
+        this.attachments = attachments;
+    }
+
+    /** 写入一条 PENDING 上传意图并返回附件 ID。 */
+    public long insertPending(long lotId, AttachmentKind kind, long ownerOrgId, long uploadedBy,
+                              String originalName, String contentType, long sizeBytes, String sha256,
+                              String objectKey, Instant now) {
+        AttachmentEntity entity = new AttachmentEntity();
+        entity.setLotId(lotId);
+        entity.setKind(kind.name());
+        entity.setOwnerOrgId(ownerOrgId);
+        entity.setUploadedBy(uploadedBy);
+        entity.setOriginalName(originalName);
+        entity.setContentType(contentType);
+        entity.setSizeBytes(sizeBytes);
+        entity.setSha256(sha256);
+        entity.setObjectKey(objectKey);
+        entity.setStatus(AttachmentStatus.PENDING.name());
+        entity.setCreatedAt(now);
+        attachments.insert(entity);
+        if (entity.getId() == null) {
+            throw new IllegalStateException("创建附件上传意图后未取得主键");
+        }
+        return entity.getId();
+    }
+
+    public Optional<Attachment> findById(long id) {
+        return Optional.ofNullable(attachments.selectById(id)).map(AttachmentRepository::toDomain);
+    }
+
+    public Optional<Attachment> findByIdForUpdate(long id) {
+        return Optional.ofNullable(attachments.selectByIdForUpdate(id)).map(AttachmentRepository::toDomain);
+    }
+
+    public Optional<Attachment> findByBidRevisionId(long bidRevisionId) {
+        return Optional.ofNullable(attachments.selectOne(new LambdaQueryWrapper<AttachmentEntity>()
+                .eq(AttachmentEntity::getBidRevisionId, bidRevisionId))).map(AttachmentRepository::toDomain);
+    }
+
+    public List<Attachment> findByLot(long lotId) {
+        return attachments.selectList(new LambdaQueryWrapper<AttachmentEntity>()
+                        .eq(AttachmentEntity::getLotId, lotId)
+                        .orderByAsc(AttachmentEntity::getId))
+                .stream().map(AttachmentRepository::toDomain).toList();
+    }
+
+    public List<Attachment> findReadyTender(long lotId) {
+        return attachments.selectList(new LambdaQueryWrapper<AttachmentEntity>()
+                        .eq(AttachmentEntity::getLotId, lotId)
+                        .eq(AttachmentEntity::getKind, AttachmentKind.TENDER.name())
+                        .eq(AttachmentEntity::getStatus, AttachmentStatus.READY.name())
+                        .orderByAsc(AttachmentEntity::getId))
+                .stream().map(AttachmentRepository::toDomain).toList();
+    }
+
+    public int countTenderActive(long lotId) {
+        Long count = attachments.selectCount(new LambdaQueryWrapper<AttachmentEntity>()
+                .eq(AttachmentEntity::getLotId, lotId)
+                .eq(AttachmentEntity::getKind, AttachmentKind.TENDER.name())
+                .ne(AttachmentEntity::getStatus, AttachmentStatus.DELETED.name()));
+        return count == null ? 0 : Math.toIntExact(count);
+    }
+
+    public int countPendingTender(long lotId) {
+        Long count = attachments.selectCount(new LambdaQueryWrapper<AttachmentEntity>()
+                .eq(AttachmentEntity::getLotId, lotId)
+                .eq(AttachmentEntity::getKind, AttachmentKind.TENDER.name())
+                .eq(AttachmentEntity::getStatus, AttachmentStatus.PENDING.name()));
+        return count == null ? 0 : Math.toIntExact(count);
+    }
+
+    /** 仅把仍为 PENDING 的附件标记为 READY，并写入最终对象键。 */
+    public int markReadyIfPending(long id, String finalObjectKey, Instant now) {
+        return attachments.update(null, new LambdaUpdateWrapper<AttachmentEntity>()
+                .eq(AttachmentEntity::getId, id)
+                .eq(AttachmentEntity::getStatus, AttachmentStatus.PENDING.name())
+                .set(AttachmentEntity::getStatus, AttachmentStatus.READY.name())
+                .set(AttachmentEntity::getObjectKey, finalObjectKey)
+                .set(AttachmentEntity::getCompletedAt, now));
+    }
+
+    /** 仅允许删除仍在草稿期的 PENDING/READY 招标附件。 */
+    public int markDeletedIfAllowed(long id) {
+        return attachments.update(null, new LambdaUpdateWrapper<AttachmentEntity>()
+                .eq(AttachmentEntity::getId, id)
+                .in(AttachmentEntity::getStatus, AttachmentStatus.PENDING.name(),
+                        AttachmentStatus.READY.name())
+                .set(AttachmentEntity::getStatus, AttachmentStatus.DELETED.name()));
+    }
+
+    private static Attachment toDomain(AttachmentEntity entity) {
+        return new Attachment(
+                entity.getId(),
+                entity.getLotId(),
+                AttachmentKind.valueOf(entity.getKind()),
+                entity.getOwnerOrgId(),
+                entity.getUploadedBy(),
+                entity.getOriginalName(),
+                entity.getContentType(),
+                entity.getSizeBytes(),
+                entity.getSha256(),
+                entity.getObjectKey(),
+                AttachmentStatus.valueOf(entity.getStatus()),
+                entity.getBidRevisionId(),
+                entity.getFileKey(),
+                entity.getFileIv(),
+                entity.getCreatedAt(),
+                entity.getCompletedAt(),
+                entity.getOpenedAt());
+    }
+}

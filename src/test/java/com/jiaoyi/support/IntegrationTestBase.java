@@ -70,7 +70,7 @@ public abstract class IntegrationTestBase {
     @BeforeEach
     protected void resetState() {
         clock.set(T0);
-        for (String table : List.of("finance_callback", "reconciliation_batch", "finance_order", "finance_bond",
+        for (String table : List.of("attachment", "finance_callback", "reconciliation_batch", "finance_order", "finance_bond",
                 "expert_score", "expert_review", "announcement", "objection_case", "lot_extension",
                 "archive_record", "evaluation_result", "bid_opening", "bid_revision", "bid",
                 "tender_lot", "tender_project", "sys_user", "organization", "audit_log")) {

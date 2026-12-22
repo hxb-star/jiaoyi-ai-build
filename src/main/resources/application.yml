@@ -63,6 +63,15 @@ app:
     callback-window-seconds: 300
     # 模拟成功接口回发签名回调时使用的本机地址；多实例或反向代理部署时请显式配置。
     callback-base-url: "${JIAOYI_FINANCE_CALLBACK_BASE_URL:http://127.0.0.1:${server.port:8080}}"
+  attachments:
+    # 本地演示默认连接本机 MinIO；生产请改用受管对象存储与独立密钥。
+    endpoint: ${JIAOYI_ATTACHMENT_ENDPOINT:http://127.0.0.1:9000}
+    region: ${JIAOYI_ATTACHMENT_REGION:us-east-1}
+    access-key: ${JIAOYI_ATTACHMENT_ACCESS_KEY:minioadmin}
+    secret-key: ${JIAOYI_ATTACHMENT_SECRET_KEY:minioadmin}
+    bucket: ${JIAOYI_ATTACHMENT_BUCKET:jiaoyi-attachments}
+    presign-ttl-seconds: ${JIAOYI_ATTACHMENT_PRESIGN_TTL_SECONDS:300}
+    max-file-bytes: ${JIAOYI_ATTACHMENT_MAX_FILE_BYTES:104857600}
 
 logging:
   level:

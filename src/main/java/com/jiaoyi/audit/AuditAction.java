@@ -68,6 +68,10 @@ public enum AuditAction {
     EXPERT_REVIEW_RETURNED,
     /** 复核确认专家评分并产生结果 */
     EXPERT_REVIEW_CONFIRMED,
+    /** 上传并确认招标文件附件 */
+    TENDER_ATTACHMENT_ADDED,
+    /** 删除草稿期的招标文件附件 */
+    TENDER_ATTACHMENT_REMOVED,
     /** 完成通道对账批次 */
     RECONCILIATION_COMPLETED;
 

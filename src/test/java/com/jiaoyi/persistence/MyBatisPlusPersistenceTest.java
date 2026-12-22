@@ -16,6 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.jiaoyi.archive.ArchiveRepository;
 import com.jiaoyi.announcement.AnnouncementRepository;
+import com.jiaoyi.attachment.AttachmentRepository;
 import com.jiaoyi.audit.AuditRepository;
 import com.jiaoyi.auth.UserRepository;
 import com.jiaoyi.bid.BidRepository;
@@ -32,6 +33,7 @@ import com.jiaoyi.opening.OpeningRepository;
 import com.jiaoyi.organization.OrganizationRepository;
 import com.jiaoyi.persistence.mapper.AnnouncementMapper;
 import com.jiaoyi.persistence.mapper.ArchiveRecordMapper;
+import com.jiaoyi.persistence.mapper.AttachmentMapper;
 import com.jiaoyi.persistence.mapper.AuditChainMapper;
 import com.jiaoyi.persistence.mapper.AuditLogMapper;
 import com.jiaoyi.persistence.mapper.BidMapper;
@@ -68,7 +70,8 @@ class MyBatisPlusPersistenceTest extends IntegrationTestBase {
                 ArchiveRecordMapper.class, AuditLogMapper.class, AuditChainMapper.class,
                 LotExtensionMapper.class, FinanceBondMapper.class, FinanceOrderMapper.class,
                 FinanceCallbackMapper.class, ReconciliationBatchMapper.class, AnnouncementMapper.class,
-                ObjectionCaseMapper.class, ExpertReviewMapper.class, ExpertScoreMapper.class);
+                ObjectionCaseMapper.class, ExpertReviewMapper.class, ExpertScoreMapper.class,
+                AttachmentMapper.class);
         for (Class<?> mapperType : mapperTypes) {
             assertThat(BaseMapper.class.isAssignableFrom(mapperType))
                     .as("%s 应继承 BaseMapper", mapperType.getSimpleName())
@@ -86,7 +89,7 @@ class MyBatisPlusPersistenceTest extends IntegrationTestBase {
                 OrganizationRepository.class, ProjectRepository.class, DbTimeSource.class,
                 DemoDataInitializer.class, LotExtensionRepository.class, FinanceRepository.class,
                 AnnouncementRepository.class, ObjectionRepository.class, ExpertReviewRepository.class,
-                ExpertScoreRepository.class);
+                ExpertScoreRepository.class, AttachmentRepository.class);
         for (Class<?> type : productionTypes) {
             for (Constructor<?> constructor : type.getDeclaredConstructors()) {
                 assertThat(constructor.getParameterTypes())

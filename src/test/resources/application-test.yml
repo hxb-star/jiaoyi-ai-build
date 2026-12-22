@@ -20,6 +20,7 @@ spring:
         - classpath:db/schema/V001__init.sql
         - classpath:db/schema/V002__phase2.sql
         - classpath:db/schema/V003__phase2_hardening.sql
+        - classpath:db/schema/V004__attachments.sql
       continue-on-error: false
 
 app:
