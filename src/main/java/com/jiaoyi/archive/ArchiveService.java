@@ -16,6 +16,9 @@ import com.jiaoyi.audit.Actor;
 import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.announcement.AnnouncementRepository;
+import com.jiaoyi.attachment.Attachment;
+import com.jiaoyi.attachment.AttachmentRepository;
+import com.jiaoyi.attachment.AttachmentStatus;
 import com.jiaoyi.auth.CurrentUser;
 import com.jiaoyi.common.ApiException;
 import com.jiaoyi.common.Hashes;
@@ -45,6 +48,7 @@ public class ArchiveService {
 
     private final LotRepository lots;
     private final ProjectRepository projects;
+    private final AttachmentRepository attachments;
     private final OpeningRepository openings;
     private final EvaluationRepository evaluations;
     private final ArchiveRepository archives;
@@ -58,7 +62,8 @@ public class ArchiveService {
     private final TimeSource timeSource;
     private final ObjectMapper objectMapper;
 
-    public ArchiveService(LotRepository lots, ProjectRepository projects, OpeningRepository openings,
+    public ArchiveService(LotRepository lots, ProjectRepository projects, AttachmentRepository attachments,
+                          OpeningRepository openings,
                           EvaluationRepository evaluations, ArchiveRepository archives, AuditService audit,
                           FinanceSettlementService financeSettlement, FinanceRepository finance,
                           AnnouncementRepository announcements, ObjectionRepository objections,
@@ -66,6 +71,7 @@ public class ArchiveService {
                           TimeSource timeSource, ObjectMapper objectMapper) {
         this.lots = lots;
         this.projects = projects;
+        this.attachments = attachments;
         this.openings = openings;
         this.evaluations = evaluations;
         this.archives = archives;
@@ -108,7 +114,7 @@ public class ArchiveService {
             orders.addAll(finance.findOrdersByBond(bond.id()));
         }
         Map<String, Object> snapshot = new LinkedHashMap<>();
-        snapshot.put("schemaVersion", "2");
+        snapshot.put("schemaVersion", "3");
         snapshot.put("generatedAt", now.toString());
         snapshot.put("regionCode", project.regionCode());
         snapshot.put("project", project);
@@ -121,6 +127,29 @@ public class ArchiveService {
         snapshot.put("objectionCases", objections.findByLot(lotId));
         snapshot.put("expertReviews", expertReviews.findByLot(lotId));
         snapshot.put("expertScores", expertScores.findByLot(lotId));
+        List<Map<String, Object>> attachmentViews = new ArrayList<>();
+        for (Attachment attachment : attachments.findByLot(lotId)) {
+            if (attachment.status() == AttachmentStatus.DELETED) {
+                continue;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", attachment.id());
+            item.put("lotId", attachment.lotId());
+            item.put("kind", attachment.kind().name());
+            item.put("ownerOrgId", attachment.ownerOrgId());
+            item.put("uploadedBy", attachment.uploadedBy());
+            item.put("originalName", attachment.originalName());
+            item.put("contentType", attachment.contentType());
+            item.put("sizeBytes", attachment.sizeBytes());
+            item.put("sha256", attachment.sha256());
+            item.put("status", attachment.status().name());
+            item.put("bidRevisionId", attachment.bidRevisionId());
+            item.put("createdAt", attachment.createdAt());
+            item.put("completedAt", attachment.completedAt());
+            item.put("openedAt", attachment.openedAt());
+            attachmentViews.add(item);
+        }
+        snapshot.put("attachments", attachmentViews);
         snapshot.put("auditHeadHashBeforeArchive", auditHeadBeforeArchive);
 
         String snapshotJson;

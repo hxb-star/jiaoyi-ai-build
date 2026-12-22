@@ -120,6 +120,28 @@ public class AttachmentRepository {
                 .set(AttachmentEntity::getBidRevisionId, bidRevisionId));
     }
 
+    /** 仅把已经绑定的投标附件标记为 OPENED，并写入开标后披露的文件密钥与向量。 */
+    public int markOpened(long id, String fileKey, String fileIv, Instant now) {
+        return attachments.update(null, new LambdaUpdateWrapper<AttachmentEntity>()
+                .eq(AttachmentEntity::getId, id)
+                .eq(AttachmentEntity::getStatus, AttachmentStatus.BOUND.name())
+                .isNull(AttachmentEntity::getFileKey)
+                .set(AttachmentEntity::getStatus, AttachmentStatus.OPENED.name())
+                .set(AttachmentEntity::getFileKey, fileKey)
+                .set(AttachmentEntity::getFileIv, fileIv)
+                .set(AttachmentEntity::getOpenedAt, now));
+    }
+
+    /** 按主键升序列出已经完成开标校验的投标附件。 */
+    public List<Attachment> findOpenedBid(long lotId) {
+        return attachments.selectList(new LambdaQueryWrapper<AttachmentEntity>()
+                        .eq(AttachmentEntity::getLotId, lotId)
+                        .eq(AttachmentEntity::getKind, AttachmentKind.BID.name())
+                        .eq(AttachmentEntity::getStatus, AttachmentStatus.OPENED.name())
+                        .orderByAsc(AttachmentEntity::getId))
+                .stream().map(AttachmentRepository::toDomain).toList();
+    }
+
     private static Attachment toDomain(AttachmentEntity entity) {
         return new Attachment(
                 entity.getId(),

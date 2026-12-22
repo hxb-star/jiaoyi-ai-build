@@ -6,6 +6,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -20,8 +21,10 @@ import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.auth.CurrentUser;
 import com.jiaoyi.auth.Role;
+import com.jiaoyi.bid.BidRepository;
 import com.jiaoyi.common.ApiException;
 import com.jiaoyi.common.TimeSource;
+import com.jiaoyi.lot.LotExtensionRepository;
 import com.jiaoyi.lot.LotRepository;
 import com.jiaoyi.lot.LotStatus;
 import com.jiaoyi.lot.TenderLot;
@@ -50,6 +53,8 @@ public class AttachmentService {
     private final AttachmentRepository attachments;
     private final LotRepository lots;
     private final ProjectRepository projects;
+    private final BidRepository bids;
+    private final LotExtensionRepository extensions;
     private final AttachmentStorage storage;
     private final AuditService audit;
     private final TimeSource timeSource;
@@ -57,12 +62,15 @@ public class AttachmentService {
     private final long maxFileBytes;
 
     public AttachmentService(AttachmentRepository attachments, LotRepository lots, ProjectRepository projects,
+                             BidRepository bids, LotExtensionRepository extensions,
                              AttachmentStorage storage, AuditService audit, TimeSource timeSource,
                              @Value("${app.attachments.presign-ttl-seconds:300}") long presignTtlSeconds,
                              @Value("${app.attachments.max-file-bytes:104857600}") long maxFileBytes) {
         this.attachments = attachments;
         this.lots = lots;
         this.projects = projects;
+        this.bids = bids;
+        this.extensions = extensions;
         this.storage = storage;
         this.audit = audit;
         this.timeSource = timeSource;
@@ -275,7 +283,23 @@ public class AttachmentService {
         TenderProject project = projects.findById(lot.projectId())
                 .orElseThrow(() -> new IllegalStateException("项目不存在: " + lot.projectId()));
         requireLotVisible(actor, lot, project);
-        return new AttachmentListing(attachments.findReadyTender(lotId), List.of(), null);
+        List<Attachment> bidAttachments = List.of();
+        if (canViewBidAttachments(actor, lot, project)) {
+            bidAttachments = attachments.findOpenedBid(lotId).stream()
+                    .filter(item -> actor.role() != Role.SUPPLIER || item.ownerOrgId() == actor.orgId())
+                    .toList();
+        }
+        Attachment myBidAttachment = null;
+        if (actor.role() == Role.SUPPLIER) {
+            var bid = bids.findByLotAndSupplier(lotId, actor.orgId()).orElse(null);
+            if (bid != null) {
+                var revision = bids.findCurrentRevision(bid.id()).orElse(null);
+                if (revision != null) {
+                    myBidAttachment = attachments.findByBidRevisionId(revision.id()).orElse(null);
+                }
+            }
+        }
+        return new AttachmentListing(attachments.findReadyTender(lotId), bidAttachments, myBidAttachment);
     }
 
     /**
@@ -288,24 +312,66 @@ public class AttachmentService {
     public DownloadIntent download(long attachmentId, CurrentUser actor) {
         Attachment attachment = attachments.findById(attachmentId)
                 .orElseThrow(() -> ApiException.notFound("ATTACHMENT_NOT_FOUND", "附件不存在"));
-        if (attachment.kind() != AttachmentKind.TENDER) {
-            throw ApiException.forbidden("ATTACHMENT_FORBIDDEN", "当前附件不能通过此流程下载");
-        }
         TenderLot lot = lots.findById(attachment.lotId())
                 .orElseThrow(() -> new IllegalStateException("附件所属标段不存在: " + attachment.lotId()));
         TenderProject project = projects.findById(lot.projectId())
                 .orElseThrow(() -> new IllegalStateException("项目不存在: " + lot.projectId()));
         requireLotVisible(actor, lot, project);
-        if (attachment.status() == AttachmentStatus.DELETED) {
-            throw ApiException.notFound("ATTACHMENT_NOT_FOUND", "附件不存在");
+        if (attachment.kind() == AttachmentKind.TENDER) {
+            if (attachment.status() == AttachmentStatus.DELETED) {
+                throw ApiException.notFound("ATTACHMENT_NOT_FOUND", "附件不存在");
+            }
+            if (attachment.status() != AttachmentStatus.READY) {
+                throw ApiException.conflict("ATTACHMENT_NOT_READY", "附件尚未上传完成，不能下载");
+            }
+            Duration ttl = Duration.ofSeconds(presignTtlSeconds);
+            Instant expiresAt = timeSource.now().truncatedTo(ChronoUnit.MILLIS).plus(ttl);
+            String url = storage.presignGet(attachment.objectKey(), ttl);
+            return new DownloadIntent(attachment, url, expiresAt, false, null, null);
         }
-        if (attachment.status() != AttachmentStatus.READY) {
-            throw ApiException.conflict("ATTACHMENT_NOT_READY", "附件尚未上传完成，不能下载");
+        if (!lot.status().hasOpeningDisclosure()) {
+            throw ApiException.conflict("ATTACHMENT_NOT_OPENED", "投标文件开标后才能下载");
+        }
+        if (attachment.status() != AttachmentStatus.OPENED) {
+            throw ApiException.conflict("ATTACHMENT_NOT_OPENED", "投标文件尚未开标通过校验，不能下载");
+        }
+        if (!canDownloadBid(actor, lot, project, attachment)) {
+            throw ApiException.forbidden("ATTACHMENT_FORBIDDEN", "当前账号无权下载该投标文件");
         }
         Duration ttl = Duration.ofSeconds(presignTtlSeconds);
         Instant expiresAt = timeSource.now().truncatedTo(ChronoUnit.MILLIS).plus(ttl);
         String url = storage.presignGet(attachment.objectKey(), ttl);
-        return new DownloadIntent(attachment, url, expiresAt, false, null, null);
+        return new DownloadIntent(attachment, url, expiresAt, true, attachment.fileKey(), attachment.fileIv());
+    }
+
+    private boolean canViewBidAttachments(CurrentUser actor, TenderLot lot, TenderProject project) {
+        if (!lot.status().hasOpeningDisclosure()) {
+            return false;
+        }
+        return canDownloadBid(actor, lot, project, null);
+    }
+
+    private boolean canDownloadBid(CurrentUser actor, TenderLot lot, TenderProject project, Attachment attachment) {
+        if (actor.role() == Role.SUPERVISOR) {
+            return true;
+        }
+        if (actor.role() == Role.PURCHASER) {
+            return project.purchaserOrgId() == actor.orgId();
+        }
+        if (actor.role() == Role.EXPERT) {
+            return isAssignedExpert(actor, lot.id());
+        }
+        if (actor.role() == Role.SUPPLIER) {
+            return attachment == null || attachment.ownerOrgId() == actor.orgId();
+        }
+        return false;
+    }
+
+    private boolean isAssignedExpert(CurrentUser actor, long lotId) {
+        return extensions.findByLot(lotId)
+                .map(extension -> Objects.equals(extension.expertReviewerUserId(), actor.id())
+                        || extension.expertScorerIds().contains(actor.id()))
+                .orElse(false);
     }
 
     private void requireTenderOwner(CurrentUser actor, Attachment attachment) {

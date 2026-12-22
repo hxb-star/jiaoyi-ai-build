@@ -2,6 +2,7 @@ package com.jiaoyi.bid;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -15,7 +16,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 @Component
 public class BidPayloadCodec {
 
-    private static final Set<String> ALLOWED_FIELDS = Set.of("priceCents", "deliveryDays", "remark");
+    private static final Set<String> ALLOWED_FIELDS = Set.of("priceCents", "deliveryDays", "remark", "attachment");
+    private static final Set<String> ALLOWED_ATTACHMENT_FIELDS = Set.of("id", "key", "iv");
     private final ObjectMapper objectMapper;
 
     public BidPayloadCodec(ObjectMapper objectMapper) {
@@ -23,8 +25,9 @@ public class BidPayloadCodec {
     }
 
     /**
-     * 对解密后的投标报价内容执行严格、无副作用的校验。只接受仅使用这三个已知字段的
-     * JSON 对象；输出 JSON 由校验后的值重新构建，绝不会直接回显不可信输入。
+     * 对解密后的投标报价内容执行严格、无副作用的校验。只接受使用三个已知字段
+     * 和可选 {@code attachment} 对象的 JSON 对象；输出 JSON 由校验后的值重新构建，
+     * 绝不会直接回显不可信输入。
      */
     public ParsedBidPayload parseAndCanonicalize(byte[] plaintext) {
         if (plaintext == null || plaintext.length == 0) {
@@ -71,18 +74,26 @@ public class BidPayloadCodec {
                 if (!remarkNode.isTextual()) {
                     throw new InvalidBidPayloadException("备注必须是文本");
                 }
-                remark = remarkNode.textValue();
-                if (remark.length() > 500) {
-                    throw new InvalidBidPayloadException("备注不能超过 500 个字符");
+                    remark = remarkNode.textValue();
+                    if (remark.length() > 500) {
+                        throw new InvalidBidPayloadException("备注不能超过 500 个字符");
+                    }
                 }
-            }
-            BidPayload payload = new BidPayload(price, deliveryDays, remark);
+            BidAttachmentDescriptor attachment = parseAttachment(root.get("attachment"));
+            BidPayload payload = new BidPayload(price, deliveryDays, remark, attachment);
             Map<String, Object> canonical = new LinkedHashMap<>();
             canonical.put("priceCents", payload.priceCents());
             if (payload.deliveryDays() != null) {
                 canonical.put("deliveryDays", payload.deliveryDays());
             }
             canonical.put("remark", payload.remark());
+            if (attachment != null) {
+                Map<String, Object> descriptor = new LinkedHashMap<>();
+                descriptor.put("id", attachment.id());
+                descriptor.put("key", attachment.key());
+                descriptor.put("iv", attachment.iv());
+                canonical.put("attachment", descriptor);
+            }
             return new ParsedBidPayload(payload, new String(
                     objectMapper.writeValueAsBytes(canonical), StandardCharsets.UTF_8));
         } catch (InvalidBidPayloadException e) {
@@ -92,5 +103,47 @@ public class BidPayloadCodec {
         } catch (RuntimeException e) {
             throw new InvalidBidPayloadException("投标文件内容无法解析", e);
         }
+    }
+
+    private BidAttachmentDescriptor parseAttachment(JsonNode node) {
+        if (node == null) {
+            return null;
+        }
+        if (node.isNull() || !node.isObject()) {
+            throw new InvalidBidPayloadException("投标附件描述必须是对象");
+        }
+        Iterator<String> names = node.fieldNames();
+        while (names.hasNext()) {
+            if (!ALLOWED_ATTACHMENT_FIELDS.contains(names.next())) {
+                throw new InvalidBidPayloadException("投标附件描述包含未定义字段");
+            }
+        }
+        JsonNode idNode = node.get("id");
+        if (idNode == null || !idNode.isIntegralNumber() || !idNode.canConvertToLong()) {
+            throw new InvalidBidPayloadException("投标附件 ID 必须是整数");
+        }
+        long id = idNode.longValue();
+        if (id <= 0) {
+            throw new InvalidBidPayloadException("投标附件 ID 必须为正整数");
+        }
+        String key = canonicalBase64(node.get("key"), 32, "投标附件密钥");
+        String iv = canonicalBase64(node.get("iv"), 12, "投标附件初始化向量");
+        return new BidAttachmentDescriptor(id, key, iv);
+    }
+
+    private static String canonicalBase64(JsonNode node, int expectedBytes, String label) {
+        if (node == null || !node.isTextual()) {
+            throw new InvalidBidPayloadException(label + "必须是 Base64 文本");
+        }
+        byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(node.textValue());
+        } catch (IllegalArgumentException e) {
+            throw new InvalidBidPayloadException(label + "不是合法的 Base64", e);
+        }
+        if (bytes.length != expectedBytes) {
+            throw new InvalidBidPayloadException(label + "长度必须为 " + expectedBytes + " 字节");
+        }
+        return Base64.getEncoder().encodeToString(bytes);
     }
 }
