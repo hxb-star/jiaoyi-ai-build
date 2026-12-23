@@ -24,6 +24,15 @@ spring:
     time-zone: UTC
     serialization:
       write-dates-as-timestamps: false
+  data:
+    redis:
+      # 限流与读缓存共用 Redis；生产请改用受管 Redis 并设置密码。
+      host: ${JIAOYI_REDIS_HOST:127.0.0.1}
+      port: ${JIAOYI_REDIS_PORT:6379}
+      password: ${JIAOYI_REDIS_PASSWORD:}
+      database: ${JIAOYI_REDIS_DATABASE:0}
+      timeout: ${JIAOYI_REDIS_TIMEOUT:1s}
+      connect-timeout: ${JIAOYI_REDIS_CONNECT_TIMEOUT:1s}
 
 server:
   port: 8080
@@ -72,6 +81,18 @@ app:
     bucket: ${JIAOYI_ATTACHMENT_BUCKET:jiaoyi-attachments}
     presign-ttl-seconds: ${JIAOYI_ATTACHMENT_PRESIGN_TTL_SECONDS:300}
     max-file-bytes: ${JIAOYI_ATTACHMENT_MAX_FILE_BYTES:104857600}
+    # 超过该时长仍未确认的上传意图会被标记为 DELETED 并清理暂存对象。
+    pending-expire-seconds: ${JIAOYI_ATTACHMENT_PENDING_EXPIRE_SECONDS:900}
+    # 每个供应商在同一标段最多保留的未确认投标附件上传意图数。
+    max-pending-bids-per-lot: ${JIAOYI_ATTACHMENT_MAX_PENDING_BIDS_PER_LOT:3}
+  rate-limit:
+    # 附件上传意图与完成确认接口的每用户每分钟限流额度；设为 0 表示不限制。
+    upload-intent-per-minute: ${JIAOYI_RATE_LIMIT_UPLOAD_PER_MINUTE:20}
+    complete-per-minute: ${JIAOYI_RATE_LIMIT_COMPLETE_PER_MINUTE:60}
+  cache:
+    # 组织名称读多写少，使用较长 TTL；用户鉴权缓存使用短 TTL 以降低禁用/改密延迟。
+    organization-ttl-seconds: ${JIAOYI_CACHE_ORGANIZATION_TTL_SECONDS:1800}
+    user-ttl-seconds: ${JIAOYI_CACHE_USER_TTL_SECONDS:30}
 
 logging:
   level:

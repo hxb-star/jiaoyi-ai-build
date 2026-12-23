@@ -1542,6 +1542,19 @@
         };
     }
 
+    async function postPresignedUpload(created, body, fileName) {
+        const fields = created.uploadFields || {};
+        const contentType = fields["Content-Type"] || "application/octet-stream";
+        const form = new FormData();
+        for (const [key, value] of Object.entries(fields)) {
+            form.append(key, value);
+        }
+        const part = body instanceof Blob && body.type === contentType
+            ? body : new Blob([body], { type: contentType });
+        form.append("file", part, fileName);
+        return fetch(created.uploadUrl, { method: "POST", body: form });
+    }
+
     async function uploadBidAttachment(file) {
         if (file.size > 100 * 1024 * 1024) throw new Error("单个投标文件不能超过 100MB");
         const encrypted = await encryptBidFile(file);
@@ -1555,11 +1568,7 @@
                 sha256: encrypted.sha256
             }
         });
-        const response = await fetch(created.uploadUrl, {
-            method: "PUT",
-            headers: created.headers || {},
-            body: encrypted.ciphertext
-        });
+        const response = await postPresignedUpload(created, encrypted.ciphertext, file.name);
         if (!response.ok) throw new Error("上传投标文件密文失败（HTTP " + response.status + "）");
         await api(`/api/attachments/${created.id}/complete`, { method: "POST" });
         return { id: created.id, key: encrypted.key, iv: encrypted.iv };
@@ -1594,11 +1603,7 @@
                 }
             });
             createdId = created.id;
-            const response = await fetch(created.uploadUrl, {
-                method: "PUT",
-                headers: created.headers || {},
-                body: file
-            });
+            const response = await postPresignedUpload(created, file, file.name);
             if (!response.ok) throw new Error("上传招标文件失败（HTTP " + response.status + "）");
             await api(`/api/attachments/${created.id}/complete`, { method: "POST" });
             completed = true;

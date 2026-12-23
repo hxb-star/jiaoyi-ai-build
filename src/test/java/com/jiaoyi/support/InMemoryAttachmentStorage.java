@@ -8,16 +8,21 @@ import java.util.concurrent.ConcurrentHashMap;
 import com.jiaoyi.attachment.AttachmentStorage;
 
 /**
- * 测试用内存对象存储替身：保留上传、复制、删除的真实对象字节与长度语义。
+ * 测试用内存对象存储替身：保留上传、复制、删除的真实对象字节与长度语义，
+ * 并记录每次签发预签名 POST 时绑定的内容类型与精确长度范围。
  */
 public class InMemoryAttachmentStorage implements AttachmentStorage {
 
     private final Map<String, byte[]> objects = new ConcurrentHashMap<>();
+    private final Map<String, UploadPolicy> uploadPolicies = new ConcurrentHashMap<>();
 
     @Override
-    public UploadGrant presignPut(String objectKey, String contentType, Duration ttl) {
-        return new UploadGrant("http://memory-storage/upload/" + objectKey,
-                Map.of("Content-Type", contentType));
+    public UploadGrant presignPost(String objectKey, String contentType, long contentLengthBytes, Duration ttl) {
+        uploadPolicies.put(objectKey, new UploadPolicy(contentType, contentLengthBytes));
+        return new UploadGrant("http://memory-storage/upload/" + objectKey, Map.of(
+                "key", objectKey,
+                "Content-Type", contentType,
+                "policy", "memory-policy-" + objectKey));
     }
 
     @Override
@@ -56,8 +61,23 @@ public class InMemoryAttachmentStorage implements AttachmentStorage {
         return bytes == null ? null : bytes.clone();
     }
 
-    /** 清理全部测试对象。 */
+    /** 读取指定对象键的预签名上传策略；未签发返回 null。 */
+    public UploadPolicy uploadPolicy(String objectKey) {
+        return uploadPolicies.get(objectKey);
+    }
+
+    /** 清理全部测试对象与上传策略。 */
     public void clear() {
         objects.clear();
+        uploadPolicies.clear();
+    }
+
+    /**
+     * 预签名 POST 策略中绑定的上传约束。
+     *
+     * @param contentType 上传对象的内容类型
+     * @param contentLengthBytes 策略允许的精确内容长度
+     */
+    public record UploadPolicy(String contentType, long contentLengthBytes) {
     }
 }

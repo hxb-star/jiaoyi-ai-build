@@ -9,13 +9,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import com.jiaoyi.auth.Role;
 import com.jiaoyi.auth.UserAccount;
 import com.jiaoyi.auth.UserRepository;
 import com.jiaoyi.organization.OrganizationRepository;
+import com.jiaoyi.support.EmbeddedRedisSupport;
 import com.jiaoyi.support.TestClockConfig;
 
 @SpringBootTest(properties = "app.demo.enabled=true")
@@ -28,6 +32,15 @@ class DemoDataInitializerIntegrationTest {
     @Autowired OrganizationRepository organizations;
     @Autowired PasswordEncoder passwordEncoder;
     @Autowired JdbcTemplate jdbc;
+    @Autowired StringRedisTemplate redisTemplate;
+
+    @DynamicPropertySource
+    static void redisProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.data.redis.host", () -> "127.0.0.1");
+        registry.add("spring.data.redis.port", EmbeddedRedisSupport::port);
+        registry.add("spring.data.redis.timeout", () -> "500ms");
+        registry.add("spring.data.redis.connect-timeout", () -> "500ms");
+    }
 
     @Test
     void initializesDemoAccountsIdempotently() {
@@ -38,6 +51,7 @@ class DemoDataInitializerIntegrationTest {
                 "tender_lot", "tender_project", "sys_user", "organization", "audit_log")) {
             jdbc.execute("DELETE FROM " + table);
         }
+        EmbeddedRedisSupport.flush(redisTemplate);
         assertThat(users.findByUsername("buyer")).isEmpty();
         assertThat(organizations.findByCreditCode("DEMO-BUYER-0001")).isEmpty();
 

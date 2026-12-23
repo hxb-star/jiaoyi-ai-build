@@ -20,7 +20,7 @@
 
 - **招标文件**：采购人在 `DRAFT` 上传、删除；每个标段最多 10 个未删除文件。发布后不允许增删；草稿里有 `PENDING` 招标文件时不能发布。
 - **投标文件**：每个投标版本最多 1 个文件，可选；供应商在投标期内随该版本提交。重新投标产生新版本，旧版本及其附件记录保留，但只有被开标的当前版本会被解密和披露。
-- 两类附件都走预签名直传，单文件上限 **100MB**；支持 pdf、docx、xlsx、zip、png、jpg/jpeg，扩展名和声明的 MIME 做白名单校验。
+- 两类附件都走预签名 POST 直传（策略绑定精确内容长度），单文件上限 **100MB**；支持 pdf、docx、xlsx、zip、png、jpg/jpeg，扩展名和声明的 MIME 做白名单校验。
 - 投标文件在浏览器用独立随机 AES-256-GCM 密钥加密，文件密钥和 IV 放入原 RSA 密封信封的加密载荷；同一份投标信封保持原有“价格 + 附件描述”一起密封。
 - 新增 `V004__attachments.sql`、MyBatis-Plus 实体/Mapper、附件服务与控制器、前端界面、审计动作、README 与演示脚本。
 - 归档快照版本从 `2` 升到 `3`，新增附件元数据列表；旧快照不动。
@@ -45,8 +45,8 @@
 
 采用 **S3 兼容接口 + 预签名直传 + 服务端鉴权发下载凭证**：
 
-- 后端定义 `AttachmentStorage` 端口（签发 PUT/GET 凭证、HEAD 对象、复制对象、删除对象），默认实现调用 **MinIO Java SDK**；业务层不直接依赖 SDK 类型。
-- 浏览器拿后端签发的预签名 PUT 地址，把文件直接传到本地 MinIO；文件不经过 Spring。
+- 后端定义 `AttachmentStorage` 端口（签发带精确长度约束的 POST/GET 凭证、HEAD 对象、复制对象、删除对象），默认实现调用 **MinIO Java SDK**；业务层不直接依赖 SDK 类型。
+- 浏览器按后端签发的预签名 POST 地址与表单字段，以 `multipart/form-data` 把文件直接传到本地 MinIO；策略由 MinIO 校验对象键、Content-Type 与精确字节数，文件不经过 Spring。
 - 上传完成时后端 HEAD 校验大小后，把对象复制到一个新的最终对象键；客户端拿到的旧 URL 不能改动最终对象。
 - 下载时后端每次鉴权并返回短时 GET 凭证；投标文件额外返回文件密钥和 IV，由浏览器解密后保存。
 - 配置全部走环境变量：endpoint、access key、secret key、bucket、region、凭证有效期、文件大小上限；敏感值仅用于本地演示。
@@ -100,15 +100,16 @@ BID:    PENDING → READY → BOUND（随密封投标提交绑定） → OPENED�
 
 ### 5.1 招标文件
 
-1. 采购人（仅项目所属采购人组织）在 `DRAFT` 调上传意图接口，提交 `kind=TENDER`、文件名、MIME、`sizeBytes`、`sha256`。服务端生成随机对象键并签发 PUT 凭证（默认 5 分钟有效），写入 `PENDING` 行。
-2. 浏览器把文件原样 PUT 到预签名地址，再调用 `complete`。`complete` 重新取得标段锁并确认仍为 `DRAFT`，HEAD 校验对象存在且长度等于 `sizeBytes`；随后服务端把对象复制到一个新的随机最终键，更新 `object_key`，置 `READY`，写审计，尽力删除暂存对象。
+1. 采购人（仅项目所属采购人组织）在 `DRAFT` 调上传意图接口，提交 `kind=TENDER`、文件名、MIME、`sizeBytes`、`sha256`。服务端生成随机对象键并签发预签名 POST 凭证（默认 5 分钟有效，策略绑定该键、Content-Type 与 `content-length-range=[sizeBytes, sizeBytes]`），写入 `PENDING` 行。
+2. 浏览器把文件以 `multipart/form-data` POST 到预签名地址（超出策略长度会被 MinIO 直接拒绝），再调用 `complete`。`complete` 重新取得标段锁并确认仍为 `DRAFT`，HEAD 校验对象存在且长度等于 `sizeBytes`；随后服务端把对象复制到一个新的随机最终键，更新 `object_key`，置 `READY`，写审计，尽力删除暂存对象。
 3. 草稿期采购人可删除 `READY` 或 `PENDING` 的招标文件（`DELETED`，对象尽量删除）。发布后接口拒绝任何新增、完成或删除；`publish` 前若存在 `PENDING` 的 TENDER 附件，以冲突错误拒绝发布。
 4. 具备该标段详情查看权限的登录用户（沿用现有规则）可列出并下载 `READY` 的招标文件。招标文件不加密。
+5. 超过 `app.attachments.pending-expire-seconds`（默认 900 秒）仍未确认的 `PENDING` 附件由定时清理任务条件更新为 `DELETED` 并删除 `staging/` 暂存对象；MinIO 桶另配 `staging/` 前缀 1 天过期生命周期规则兜底清理孤儿对象。
 
 ### 5.2 投标文件上传与密封
 
-1. 供应商在投标期（`PUBLISHED` 且 `now < bidDeadline`，业务时钟取自 `TimeSource`）申请上传：提交 `kind=BID`、文件名、MIME、明文大小、明文 SHA-256。写入 `PENDING`，返回 PUT 凭证和附件 ID。
-2. 浏览器生成随机 AES-256-GCM 密钥与 12 字节 IV，加密整个文件；密文长度为明文长度 + 16 字节（GCM 标签）。浏览器把密文 PUT 到预签名地址，调用 `complete`。`complete` 验证仍处于可投标期，HEAD 对象长度等于 `sizeBytes + 16`，复制到最终键，置 `READY`。
+1. 供应商在投标期（`PUBLISHED` 且 `now < bidDeadline`，业务时钟取自 `TimeSource`）申请上传：提交 `kind=BID`、文件名、MIME、明文大小、明文 SHA-256。写入 `PENDING`，返回 POST 表单字段和附件 ID。
+2. 浏览器生成随机 AES-256-GCM 密钥与 12 字节 IV，加密整个文件；密文长度为明文长度 + 16 字节（GCM 标签）。浏览器把密文 POST 到预签名地址（策略绑定 `content-length-range=[sizeBytes+16, sizeBytes+16]`），调用 `complete`。`complete` 验证仍处于可投标期，HEAD 对象长度等于 `sizeBytes + 16`，复制到最终键，置 `READY`。
 3. 浏览器把 `{id, key, iv}` 作为可选 `attachment` 字段加入原有报价 JSON（同一次加密信封内），再调用现有 `POST /api/lots/{lotId}/bids`；请求体同时在信封外带可选的 `attachmentId`。**信封内 ID 用于开标后证明报价与文件同封，信封外 ID 仅用于提交时定位要绑定的附件。**
 4. 提交事务仍在标段共享锁与投标行锁下执行；幂等命中前先算含 `attachmentId` 的请求指纹。若未命中幂等，再校验该附件属于当前供应商、同一标段、`READY` 且未绑定，成功后把其置为 `BOUND` 并设置 `bid_revision_id`；再次投递同一幂等键返回原回执，不重复绑定。新版本要换文件就重新上传；旧版本附件保持 `BOUND`（不会被本次开标读取）。
 5. 撤回投标不删除已上传对象或旧版本附件。投标被撤回或该版本不是当前版本，就不参加开标，附件永远不会变为 `OPENED`。
@@ -147,7 +148,7 @@ BID:    PENDING → READY → BOUND（随密封投标提交绑定） → OPENED�
   - 只有状态为 `OPENED` 的附件可下载；
   - 可访问者：`SUPERVISOR`；本项目采购人组织；该标段 `LotExtension` 中分配的评分专家或复核专家；附件所属供应商组织。其他供应商务必拒绝。
   - 响应返回预签名 GET URL（目标是密文）以及 Base64 `fileKey`、`iv`、`encrypted: true`；浏览器取密文后 AES-GCM 解密、核对 SHA-256，再触发本地下载。密钥只在授权下载响应里出现，不进入列表、审计或日志。
-- 建议 GET/PUT 凭证有效期均为 300 秒（可配置）。直传 PUT 和浏览器 fetch 密文的 GET 需要 MinIO 的 CORS 允许 SPA 来源的 `PUT`、`GET`、`HEAD` 与相应请求头；本地脚本配置 `http://127.0.0.1:8080`、`http://localhost:8080` 两个来源。
+- 建议 POST/GET 凭证有效期均为 300 秒（可配置）。直传 POST 和浏览器 fetch 密文的 GET 需要 MinIO 的 CORS 允许 SPA 来源的 `POST`、`GET`、`HEAD`；本地脚本配置 `http://127.0.0.1:8080`、`http://localhost:8080` 两个来源。
 
 ### 5.5 列表与页面
 
@@ -163,7 +164,7 @@ BID:    PENDING → READY → BOUND（随密封投标提交绑定） → OPENED�
 
 | 方法与路径 | 说明 |
 |---|---|
-| `POST /api/lots/{lotId}/attachments` | 创建上传意图。请求：`kind`（`TENDER`/`BID`）、`fileName`、`contentType`、`sizeBytes`、`sha256`；响应 201：`id`、`status=PENDING`、`uploadUrl`、`headers`（浏览器必须原样携带）、`expiresAt`。 |
+| `POST /api/lots/{lotId}/attachments` | 创建上传意图。请求：`kind`（`TENDER`/`BID`）、`fileName`、`contentType`、`sizeBytes`、`sha256`；响应 201：`id`、`status=PENDING`、`uploadUrl`、`uploadFields`（浏览器必须原样提交的表单字段）、`expiresAt`。 |
 | `POST /api/attachments/{id}/complete` | 确认上传。只允许上传人（同组织且同角色前提）；重复调用已完成的上传返回同一 READY 信息（幂等）；状态不允许时 409。返回附件元数据。 |
 | `DELETE /api/attachments/{id}` | 仅草稿期的 TENDER 附件，采购人本人组织可删；发布后拒绝。 |
 | `GET /api/lots/{lotId}/attachments` | 返回 `tenderAttachments`、`bidAttachments`、`myBidAttachment`。`bidAttachments` 只给开标后有权角色，供应商只看自己 `OPENED` 的附件元数据；`myBidAttachment` 是当前供应商自己当前版本附件的元数据（开标前也能看到文件名/大小，但没有下载凭证）。 |
@@ -200,9 +201,17 @@ app.attachments:
   max-file-bytes: 104857600
 ```
 
-* 增加 `scripts/minio-demo.ps1`（或等价的 compose+脚本），只用于本地演示：启动/停止固定版本的 MinIO 容器，数据放 `.local/minio-data`，映射 9000（S3 API）/9001（控制台），创建私有桶 `jiaoyi-attachments`，配置 CORS 允许 SPA 本地来源的 PUT/GET/HEAD。脚本、README 写清凭据仅供演示、不能用于生产。
+* 增加 `scripts/minio-demo.ps1`（或等价的 compose+脚本），只用于本地演示：启动/停止固定版本的 MinIO 容器，数据放 `.local/minio-data`，映射 9000（S3 API）/9001（控制台），创建私有桶 `jiaoyi-attachments`，配置 `staging/` 前缀 1 天过期的生命周期规则兜底清理孤儿暂存对象，并配置 CORS 允许 SPA 本地来源的 POST/GET/HEAD。脚本、README 写清凭据仅供演示、不能用于生产。
 * 新增依赖 `io.minio:minio`（具体版本实现时锁定，避免使用浮动版本）；通过一个 `AttachmentStorage` 端口隔离，方便以后换成阿里云 OSS/腾讯云 COS/R2。
 * 应用启动不依赖 MinIO 可用；只有调用附件相关接口时才出错。`mvn test` 不要求本地启动 MinIO：使用可注入的内存 `AttachmentStorage` 测试替身。真实的 MinIO 预签名/CORS 流程用单独的本地冒烟验证并记录命令和结果。
+
+### 8.1 Redis 限流与读缓存
+
+* 新增 `spring-boot-starter-data-redis`（Lettuce）；连接参数走 `spring.data.redis.*`，可用 `JIAOYI_REDIS_HOST/PORT/PASSWORD/DATABASE/TIMEOUT` 覆盖。测试使用 test 作用域的 `com.github.codemonstur:embedded-redis` 在随机端口启动内嵌 Redis，不依赖 Docker。
+* 限流：`RateLimiter` 端口 + `RedisRateLimiter` 实现，用 ZSET + Lua 在单次脚本调用中完成过期清理、计数与写入，实现每用户滑动窗口。`POST /api/lots/{id}/attachments` 默认 20 次/分钟（`app.rate-limit.upload-intent-per-minute`），`POST /api/attachments/{id}/complete` 默认 60 次/分钟（`app.rate-limit.complete-per-minute`）；超限返回 429、`code=RATE_LIMITED` 与 `Retry-After` 响应头。
+* 状态型上限：每供应商每标段最多保留 3 个 `PENDING` 投标意图（`app.attachments.max-pending-bids-per-lot`），在标段行锁内按数据库计数，超限返回 409 `ATTACHMENT_PENDING_LIMIT_EXCEEDED`；这是状态约束而非时间窗口限流。
+* 读缓存：`RedisJsonCache` 封装 JSON 缓存读写。`OrganizationRepository.nameOf` 缓存组织名称（`app.cache.organization-ttl-seconds`，默认 1800 秒）；`UserRepository.findByUsername` 缓存账号（`app.cache.user-ttl-seconds`，默认 30 秒），减少 HTTP Basic 鉴权与 `CurrentUserService` 的重复查库，账号禁用/改密最多延迟一个 TTL 生效。不缓存标段、投标、附件等可变交易状态，避免一致性风险。
+* 降级：Redis 故障时限流 fail-open 仅记录告警并放行；缓存读写抛出异常时返回空并回退 MySQL。数据库行锁仍是正确性唯一来源。
 
 ## 9. 审计、归档与数据一致性
 

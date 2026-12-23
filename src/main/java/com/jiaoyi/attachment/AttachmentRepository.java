@@ -91,6 +91,34 @@ public class AttachmentRepository {
         return count == null ? 0 : Math.toIntExact(count);
     }
 
+    /** 按主键升序列出创建时间早于截止时间且仍为 PENDING 的附件，用于回收过期上传意图。 */
+    public List<Attachment> findStalePending(Instant cutoff, int limit) {
+        return attachments.selectList(new LambdaQueryWrapper<AttachmentEntity>()
+                        .eq(AttachmentEntity::getStatus, AttachmentStatus.PENDING.name())
+                        .lt(AttachmentEntity::getCreatedAt, cutoff)
+                        .orderByAsc(AttachmentEntity::getId)
+                        .last("LIMIT " + limit))
+                .stream().map(AttachmentRepository::toDomain).toList();
+    }
+
+    /** 统计某供应商在指定标段下尚未确认完成的投标附件上传意图数量。 */
+    public int countPendingBidByOwner(long lotId, long ownerOrgId) {
+        Long count = attachments.selectCount(new LambdaQueryWrapper<AttachmentEntity>()
+                .eq(AttachmentEntity::getLotId, lotId)
+                .eq(AttachmentEntity::getKind, AttachmentKind.BID.name())
+                .eq(AttachmentEntity::getOwnerOrgId, ownerOrgId)
+                .eq(AttachmentEntity::getStatus, AttachmentStatus.PENDING.name()));
+        return count == null ? 0 : Math.toIntExact(count);
+    }
+
+    /** 仅把仍为 PENDING 的附件标记为 DELETED，避免误删已经确认完成或正在使用的附件。 */
+    public int markDeletedIfPending(long id) {
+        return attachments.update(null, new LambdaUpdateWrapper<AttachmentEntity>()
+                .eq(AttachmentEntity::getId, id)
+                .eq(AttachmentEntity::getStatus, AttachmentStatus.PENDING.name())
+                .set(AttachmentEntity::getStatus, AttachmentStatus.DELETED.name()));
+    }
+
     /** 仅把仍为 PENDING 的附件标记为 READY，并写入最终对象键。 */
     public int markReadyIfPending(long id, String finalObjectKey, Instant now) {
         return attachments.update(null, new LambdaUpdateWrapper<AttachmentEntity>()

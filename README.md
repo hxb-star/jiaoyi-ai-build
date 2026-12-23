@@ -101,7 +101,17 @@ JIAOYI_ATTACHMENT_ENDPOINT=http://127.0.0.1:9000     # 本地演示 MinIO S3 API
 JIAOYI_ATTACHMENT_ACCESS_KEY=minioadmin              # 仅演示默认值，生产必须覆盖
 JIAOYI_ATTACHMENT_SECRET_KEY=minioadmin              # 仅演示默认值，生产必须覆盖
 JIAOYI_ATTACHMENT_BUCKET=jiaoyi-attachments
+JIAOYI_REDIS_HOST=127.0.0.1
+JIAOYI_REDIS_PORT=6379
+JIAOYI_REDIS_PASSWORD=
+JIAOYI_ATTACHMENT_MAX_PENDING_BIDS_PER_LOT=3
+JIAOYI_RATE_LIMIT_UPLOAD_PER_MINUTE=20
+JIAOYI_RATE_LIMIT_COMPLETE_PER_MINUTE=60
+JIAOYI_CACHE_ORGANIZATION_TTL_SECONDS=1800
+JIAOYI_CACHE_USER_TTL_SECONDS=30
 ```
+
+本地启动前可用 Docker 启动 Redis：`docker run --name jiaoyi-redis -p 6379:6379 -d redis:7-alpine`；自动化测试使用内嵌 Redis 服务端，不依赖 Docker。应用在 Redis 不可用时仍能启动并降级运行，但限流不生效且缓存直接查库。
 
 本地验证时也可以直接以 `java -jar target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar --server.port=18080` 启动，然后 `node scripts\smoke-live.mjs http://127.0.0.1:18080` 做真实自动流程冒烟（Node 18+，会等待真实截止时间约 12 秒）。验证附件时，在应用和 MinIO 都启动后运行 `node scripts\attachments-smoke.mjs http://127.0.0.1:18080`（会等待真实截止时间约 20 秒）。
 
@@ -189,7 +199,7 @@ UTC（协调世界时）是全球统一的时间参考系。**UTC 时间点**是
 - 开标、评审、公示、定标、归档都先用 `SELECT ... FROM tender_lot WHERE id=? FOR UPDATE` 锁标段，再检查当前状态并在同一事务里改状态、写记录、写审计。
 - 投标/撤回在标段上取共享锁（`LOCK IN SHARE MODE`，MySQL 5.7/8.0 均可用），因此多个供应商可以并发提交；开标取排他锁时会等待已进入的投标事务提交，取得排他锁后的新投标只能看到 `OPENED`/后续状态。开标同一事务内读 `bid_revision` 并解密，避免“截止前已接受但开标读不到”。
 - 同一 `(lot_id, supplier_org_id)` 的多个版本/重试用投标行排他锁串行化。首次创建投标行时用 `INSERT ... ON DUPLICATE KEY UPDATE updated_at = updated_at` 直接取得排他行锁，**不是** `INSERT IGNORE` 后再 `SELECT FOR UPDATE`（后者在并发首次提交时出现 S→X 锁升级死锁，已被并发测试实际抓到并在修复后复测通过）。
-- 金额、状态、投票记录、审计用 Hikari `TRANSACTION_READ_COMMITTED`；一致性阅读使用锁定读。InnoDB 行锁是正确性来源，不用 Redis 锁。
+- 金额、状态、投票记录、审计用 Hikari `TRANSACTION_READ_COMMITTED`；一致性阅读使用锁定读。InnoDB 行锁是正确性来源，不用 Redis 锁。Redis 只用于附件接口限流（ZSET + Lua 滑动窗口）与组织名称、用户查询的读缓存，不承担一致性或分布式锁；Redis 不可用时，限流 fail-open、缓存回退 MySQL。
 - 投标请求必须带 `Idempotency-Key`：8–64 位字母/数字/下划线/连字符，由客户端生成。唯一约束 `(supplier_org_id, idempotency_key)`。
   - 同一供应商 + 同一 key + 完全相同的信封：返回原回执，即使原请求在截止前已成功、重试发生在截止后；不新增版本、不新增审计。
   - 同一 key 用于不同信封或不同标段：`409 IDEMPOTENCY_KEY_REUSED`。
@@ -289,7 +299,9 @@ UTC（协调世界时）是全球统一的时间参考系。**UTC 时间点**是
 ### 3.13 附件（演示级 MinIO）
 
 - 新增 `V004__attachments.sql` 的 `attachment` 表只存元数据（原文件名、MIME、明文大小、SHA-256、对象键、归属、状态、投标版本）；文件字节只进 MinIO，私有桶 `jiaoyi-attachments`，不提供公开 URL。
-- 招标文件：`POST /api/lots/{id}/attachments`（`kind=TENDER`，采购人、仅草稿，≤10 个）→ 浏览器预签名 PUT → `POST /api/attachments/{id}/complete`（校验对象大小并复制到最终键）→ 发布后冻结。`publish` 遇到 `PENDING` 招标附件会拒绝。
+- 招标文件：`POST /api/lots/{id}/attachments`（`kind=TENDER`，采购人、仅草稿，≤10 个）→ 浏览器预签名 POST 直传 → `POST /api/attachments/{id}/complete`（校验对象大小并复制到最终键）→ 发布后冻结。`publish` 遇到 `PENDING` 招标附件会拒绝。
+- 上传防滥用与清理：预签名 POST 策略绑定对象键、Content-Type 与精确的 `content-length-range`（投标文件为明文字节数 + 16 字节），MinIO 在接收请求体前拒绝超限上传；超过 `app.attachments.pending-expire-seconds`（默认 900 秒）仍未确认的 `PENDING` 记录由定时任务置为 `DELETED` 并删除暂存对象，`staging/` 前缀另由 MinIO 生命周期规则（1 天过期）兜底回收。
+- 限流与缓存：创建上传意图每用户默认 20 次/分钟、确认上传默认 60 次/分钟（Redis ZSET + Lua 滑动窗口，超限返回 429 与 `Retry-After`）；每供应商每标段最多保留 3 个 `PENDING` 投标上传意图（标段行锁内计数，超限 409）。组织名称（默认 1800 秒 TTL）与按用户名查询用户（默认 30 秒 TTL，禁用/改密最多延迟一个 TTL 生效）走 Redis 读缓存，故障时自动回退 MySQL。
 - 投标文件：供应商在投标期上传（`kind=BID`，单个 ≤100MB，需先 `complete` 为 READY），浏览器用独立 AES-256-GCM 密钥加密整个文件，明文 SHA-256、大小、文件名登记在服务端；文件密钥与 IV 放进原有加密报价 JSON 的 `attachment` 字段（`{id,key,iv}`），提交投标时信封外再带 `attachmentId`，事务里将附件 `READY → BOUND` 并绑定 `bid_revision_id`。幂等指纹包含 `attachmentId`，无附件旧请求的指纹与响应保持兼容。
 - 开标只处理当前版本：`BidPayloadCodec` 严格校验 `attachment`（id 正整数、key 32 字节、iv 12 字节、无未知字段）；`OpeningService` 核对绑定附件与载荷描述一致后 `BOUND → OPENED`，写入 `file_key`/`file_iv`，附件缺失或不匹配的投标记 `INVALID`。开标不访问 MinIO。
 - 下载：`GET /api/attachments/{id}/download` 每次重新鉴权并返回 300 秒有效的预签名 GET 地址与（仅 BID 开标后）`fileKey`/`iv`/`sha256`。招标文件沿用标段详情可见性；投标文件只允许 `SUPERVISOR`、项目采购人、本标段已分配评分/复核专家、附件所属供应商，且需开标后 `OPENED` 状态。浏览器解密后核对 SHA-256，错误密钥或篡改密文会被 GCM 拒绝。
@@ -313,8 +325,8 @@ UTC（协调世界时）是全球统一的时间参考系。**UTC 时间点**是
 | `GET /api/lots/{id}/audit` | 采购人本人组织/监管 | 本标段审计时间线 |
 | `POST /api/lots/{id}/bids`，请求头 `Idempotency-Key` | 供应商 | 提交/替换密封投标，返回回执；请求体可选 `attachmentId` 绑定 READY 投标附件 |
 | `POST /api/lots/{id}/bids/withdraw` | 供应商 | 截止前撤回当前投标 |
-| `POST /api/lots/{id}/attachments` | 采购人（TENDER，仅草稿）/ 供应商（BID，仅投标期） | 创建上传意图，返回预签名 PUT 地址、必需请求头与过期时间 |
-| `POST /api/attachments/{id}/complete` | 上传人（同组织） | 确认对象已上传，校验大小并置 READY（幂等） |
+| `POST /api/lots/{id}/attachments` | 采购人（TENDER，仅草稿）/ 供应商（BID，仅投标期） | 创建上传意图，返回预签名 POST 地址、必需表单字段（`uploadFields`）与过期时间；超每用户额度返回 429 + `Retry-After` |
+| `POST /api/attachments/{id}/complete` | 上传人（同组织） | 确认对象已上传，校验大小并置 READY（幂等）；超每用户额度返回 429 + `Retry-After` |
 | `DELETE /api/attachments/{id}` | 采购人本人组织 | 仅草稿期招标文件；发布后拒绝 |
 | `GET /api/lots/{id}/attachments` | 有标段查看权限的登录用户 | 返回附件元数据（不含对象键/密钥/IV）；投标文件按角色授权 |
 | `GET /api/attachments/{id}/download` | 有权限的登录用户 | 短时下载地址、明文 SHA-256、加密标记；投标文件开标后返回 `fileKey`/`iv` |
@@ -392,9 +404,11 @@ mvn test
 | 测试类 | 数量 | 验证点 |
 |---|---:|---|
 | `TenderAttachmentIntegrationTest` | 7 | 招标文件上传意图/直传/complete、发布冻结、待完成时禁止发布、草稿删除、元数据/角色校验、大小不一致、PENDING 对采购人可见可取消 |
-| `BidAttachmentIntegrationTest` | 6 | 投标期上传、GCM 密文长度、提交绑定与幂等重放、他人/未就绪/不存在附件拒绝、换附件重放冲突、新版本附件 |
+| `BidAttachmentIntegrationTest` | 7 | 投标期上传、GCM 密文长度、提交绑定与幂等重放、他人/未就绪/不存在附件拒绝、换附件重放冲突、新版本附件、PENDING 意图上限 |
 | `BidAttachmentOpeningIntegrationTest` | 6 | 密封载荷附件描述、开标校验与密钥落库、不匹配判无效、开标前禁止下载、列表脱敏、授权下载与撤回版本 |
 | `BidPayloadCodecTest`（新增 2 个） | +2 | 合法附件描述规范化；非法 key/iv/ID/未知字段/数组/null 拒绝 |
+
+2026-12-23 Redis 新增用例：`RedisRateLimiterTest` 3 个、`RedisCacheIntegrationTest` 2 个、`RedisJsonCacheTest` 1 个、`AttachmentRateLimitIntegrationTest` 2 个、`AttachmentCleanupIntegrationTest` 3 个、`MinioAttachmentStorageTest` 1 个，`BidAttachmentIntegrationTest` 增加 PENDING 上限 1 个；全量 `mvn test` 通过。
 
 除自动化测试外，本次还做了两项实机验证（日志在 `.local/`，已被 git 忽略）：
 

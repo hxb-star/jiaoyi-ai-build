@@ -11,14 +11,16 @@ import java.util.Optional;
 public interface AttachmentStorage {
 
     /**
-     * 为指定对象签发一个短暂有效的 PUT 上传凭证。
+     * 为指定对象签发一个短暂有效的预签名 POST 上传凭证，
+     * 策略中绑定对象键、Content-Type 与精确的请求体字节数，阻止客户端超限直传。
      *
      * @param objectKey 服务端生成的对象键
      * @param contentType 上传请求必须携带的 Content-Type
+     * @param contentLengthBytes 允许上传的精确对象字节数
      * @param ttl 凭证有效期
-     * @return 上传凭证与必须原样携带的请求头
+     * @return 上传凭证地址与表单字段
      */
-    UploadGrant presignPut(String objectKey, String contentType, Duration ttl);
+    UploadGrant presignPost(String objectKey, String contentType, long contentLengthBytes, Duration ttl);
 
     /**
      * 为指定对象签发一个短暂有效的 GET 下载凭证。
@@ -53,12 +55,12 @@ public interface AttachmentStorage {
     void delete(String objectKey);
 
     /**
-     * 预签名 PUT 的返回值。
+     * 预签名 POST 的返回值。
      *
-     * @param url 浏览器直接 PUT 的预签名地址
-     * @param headers 浏览器必须原样携带的请求头
+     * @param url 浏览器直接提交 multipart/form-data 的预签名地址
+     * @param fields 浏览器必须原样提交的表单字段，包含对象键、Content-Type 与签名信息
      */
-    record UploadGrant(String url, Map<String, String> headers) {
+    record UploadGrant(String url, Map<String, String> fields) {
     }
 
     /**

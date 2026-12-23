@@ -45,11 +45,16 @@ async function rawStatus(method, path, user) {
   return response.status;
 }
 
-async function putToStorage(uploadUrl, headers, body) {
-  const response = await fetch(uploadUrl, { method: "PUT", headers: headers || {}, body });
+async function postToStorage(uploadUrl, fields, body, fileName, contentType) {
+  const form = new FormData();
+  for (const [key, value] of Object.entries(fields || {})) {
+    form.append(key, value);
+  }
+  form.append("file", new Blob([body], { type: contentType }), fileName);
+  const response = await fetch(uploadUrl, { method: "POST", body: form });
   await response.arrayBuffer();
   if (!response.ok) {
-    throw new Error(`预签名 PUT 失败：HTTP ${response.status}`);
+    throw new Error(`预签名 POST 失败：HTTP ${response.status}`);
   }
 }
 
@@ -117,9 +122,30 @@ async function main() {
     sha256: tenderSha
   });
   if (tenderIntent.status !== "PENDING") throw new Error("招标文件上传意图状态异常");
-  await putToStorage(tenderIntent.uploadUrl, tenderIntent.headers, tenderBytes);
+  await postToStorage(tenderIntent.uploadUrl, tenderIntent.uploadFields, tenderBytes,
+    "附件冒烟-招标文件.pdf", "application/pdf");
   const tenderDone = await request("POST", `/api/attachments/${tenderIntent.id}/complete`, "buyer");
   if (tenderDone.status !== "READY") throw new Error("招标文件完成确认状态异常");
+
+  // 1b. 策略必须拒绝超出声明长度的上传，防止绕过后端大小校验占用对象存储。
+  const oversizeIntent = await request("POST", `/api/lots/${lotId}/attachments`, "buyer", {
+    kind: "TENDER",
+    fileName: "超限测试.pdf",
+    contentType: "application/pdf",
+    sizeBytes: tenderBytes.byteLength,
+    sha256: tenderSha
+  });
+  let oversizeRejected = false;
+  try {
+    await postToStorage(oversizeIntent.uploadUrl, oversizeIntent.uploadFields,
+      new Uint8Array(tenderBytes.byteLength + 1), "超限测试.pdf", "application/pdf");
+  } catch {
+    oversizeRejected = true;
+  }
+  if (!oversizeRejected) throw new Error("预签名 POST 策略未拒绝超长上传");
+  await request("DELETE", `/api/attachments/${oversizeIntent.id}`, "buyer");
+  console.log("✓ 预签名 POST 策略拒绝超出声明长度的上传");
+
   await request("POST", `/api/lots/${lotId}/publish`, "buyer");
 
   const tenderList = await request("GET", `/api/lots/${lotId}/attachments`, "supplier_a");
@@ -146,7 +172,8 @@ async function main() {
     sizeBytes: plain.byteLength,
     sha256: plainSha
   });
-  await putToStorage(bidIntent.uploadUrl, bidIntent.headers, ciphertext);
+  await postToStorage(bidIntent.uploadUrl, bidIntent.uploadFields, ciphertext,
+    "附件冒烟-投标文件.pdf", "application/octet-stream");
   const bidDone = await request("POST", `/api/attachments/${bidIntent.id}/complete`, "supplier_a");
   if (bidDone.status !== "READY") throw new Error("投标文件完成确认状态异常");
 

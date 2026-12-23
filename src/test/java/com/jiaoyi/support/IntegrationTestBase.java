@@ -25,6 +25,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.MediaType;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -46,6 +49,7 @@ public abstract class IntegrationTestBase {
     @Autowired protected MockMvc mvc;
     @Autowired protected JdbcTemplate jdbc;
     @Autowired protected MutableClock clock;
+    @Autowired protected StringRedisTemplate redisTemplate;
     @Autowired protected ObjectMapper objectMapper;
     @Autowired protected PasswordEncoder passwordEncoder;
     @Autowired protected SealCodec sealCodec;
@@ -67,6 +71,14 @@ public abstract class IntegrationTestBase {
     protected long expert3Id;
     protected long reviewerId;
 
+    @DynamicPropertySource
+    static void redisProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.data.redis.host", () -> "127.0.0.1");
+        registry.add("spring.data.redis.port", EmbeddedRedisSupport::port);
+        registry.add("spring.data.redis.timeout", () -> "500ms");
+        registry.add("spring.data.redis.connect-timeout", () -> "500ms");
+    }
+
     @BeforeEach
     protected void resetState() {
         clock.set(T0);
@@ -77,6 +89,7 @@ public abstract class IntegrationTestBase {
             jdbc.execute("DELETE FROM " + table);
         }
         jdbc.update("UPDATE audit_chain SET last_seq = 0, last_hash = ? WHERE id = 1", "0".repeat(64));
+        EmbeddedRedisSupport.flush(redisTemplate);
 
         buyerOrgId = insertOrg("示例采购单位", "PURCHASER", "TEST-BUYER");
         supplierAOrgId = insertOrg("甲供应商有限公司", "SUPPLIER", "TEST-SUPPLIER-A");
