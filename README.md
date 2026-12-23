@@ -1,9 +1,9 @@
-# jiaoyi-ai-build · 小额采购交易系统（第一、二阶段）
+# jiaoyi-ai-build · 小额采购交易系统（第一、二阶段 + 附件演示）
 
 一个地区、一条采购业务线、最低有效报价自动评审的电子招投标交易核心。  
 技术栈：**JDK 17 + Spring Boot 3.5.15 + MySQL + MyBatis-Plus 3.5.17 + Spring Security**，**不使用 Flyway/Liquibase**，不自动建表；业务时间以数据库 UTC 时钟为准。
 
-> 当前交付：第一阶段密封最低价交易核心 + 第二阶段资金担保、公告异议、专家评审与监管查询导出。数据访问统一使用 MyBatis-Plus 3.5.17；数据库升级到 `V002__phase2.sql` 与 `V003__phase2_hardening.sql`。自动化测试使用真实 MySQL 5.7.30，测试结果见第 5 节。
+> 当前交付：第一阶段密封最低价交易核心 + 第二阶段资金担保、公告异议、专家评审与监管查询导出 + **演示级 MinIO 附件**（招标文件、加密投标文件、预签名直传与授权下载解密）。数据访问统一使用 MyBatis-Plus 3.5.17；数据库升级到 `V002__phase2.sql`、`V003__phase2_hardening.sql` 与 `V004__attachments.sql`。自动化测试使用真实 MySQL 5.7.30，测试结果见第 5 节。
 
 ## 1. 第一阶段做了什么
 
@@ -65,10 +65,14 @@ cd C:\java\workspace\AICoding\jiaoyi-ai-build
 # 1) 确认本机 3306 的 MySQL 服务正在运行（Windows 服务名 mysql）
 Get-Service mysql
 
-# 2) 运行自动化测试（真实 MySQL 测试库 jiaoyi_ai_test；70 tests）
+# 2) 运行自动化测试（真实 MySQL 测试库 jiaoyi_ai_test；91 tests）
 mvn test
 
-# 3) 启动应用（默认 8080）。也可 mvn -DskipTests package 后 java -jar target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar
+# 3) 启动本地演示 MinIO（首次会下载固定版本二进制并校验 SHA-256；需要 curl.exe）
+#    已有 jiaoyi_ai 库需由 DBA 按顺序执行一次 V004__attachments.sql（见第 7 节）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\minio-demo.ps1 start
+
+# 4) 启动应用（默认 8080）。也可 mvn -DskipTests package 后 java -jar target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar
 mvn spring-boot:run
 ```
 
@@ -76,9 +80,15 @@ mvn spring-boot:run
 
 > 旧的项目隔离 MySQL 辅助脚本 `scripts/local-mysql.ps1` 仅作为可选工具保留：它默认启动独立的 3307 实例（数据位于 `.local/mysql`），**不再被应用或测试的默认配置使用**，也不是启动本机 3306 服务的方式。生产请由 DBA 用正式账号执行 SQL。
 
+> 附件演示的 `scripts/minio-demo.ps1` 只用于本地：使用官方 GitHub Release 的固定版 Windows
+> MinIO/mc 二进制（社区 Docker 镜像现已停止发布），启动 MinIO 于 `127.0.0.1:9000`、控制台
+> `127.0.0.1:9001`，数据在 `.local/minio-data`，并创建私有桶 `jiaoyi-attachments`。直连 GitHub
+> 慢时可在执行前设置 `JIAOYI_GITHUB_RELEASE_PROXY`（例如 `https://gh-proxy.org/`）；脚本始终
+> 校验固定 SHA-256。凭据是演示默认值 `minioadmin`，生产必须覆盖/移除。
+
 ### 使用你自己的 MySQL
 
-默认配置已指向 `127.0.0.1:3306`。在全新的 MySQL 上部署时，先按版本顺序执行 `src/main/resources/db/schema/V001__init.sql`、`V002__phase2.sql`、`V003__phase2_hardening.sql`（均可重复执行；**无 Flyway、无 Liquibase、无应用自动建表**）并给应用账号授予 `jiaoyi_ai` / `jiaoyi_ai_test` 的权限，然后按需通过环境变量覆盖：
+默认配置已指向 `127.0.0.1:3306`。在全新的 MySQL 上部署时，先按版本顺序执行 `src/main/resources/db/schema/V001__init.sql`、`V002__phase2.sql`、`V003__phase2_hardening.sql`、`V004__attachments.sql`（均可重复执行；**无 Flyway、无 Liquibase、无应用自动建表**）并给应用账号授予 `jiaoyi_ai` / `jiaoyi_ai_test` 的权限，然后按需通过环境变量覆盖：
 
 ```
 JIAOYI_DB_URL=jdbc:mysql://127.0.0.1:3306/jiaoyi_ai?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true
@@ -87,9 +97,13 @@ JIAOYI_DB_PASSWORD=...
 JIAOYI_DEMO_ENABLED=true          # 生产必须 false；演示数据初始化会创建以下演示账号
 JIAOYI_SEAL_PRIVATE_KEY_PATH=...  # 生产用外部托管的私钥文件/KMS，禁止把私钥提交仓库
 JIAOYI_FINANCE_CALLBACK_SECRET=... # 担保通道回调 HMAC 共享密钥；默认值仅用于本地演示
+JIAOYI_ATTACHMENT_ENDPOINT=http://127.0.0.1:9000     # 本地演示 MinIO S3 API
+JIAOYI_ATTACHMENT_ACCESS_KEY=minioadmin              # 仅演示默认值，生产必须覆盖
+JIAOYI_ATTACHMENT_SECRET_KEY=minioadmin              # 仅演示默认值，生产必须覆盖
+JIAOYI_ATTACHMENT_BUCKET=jiaoyi-attachments
 ```
 
-本地验证时也可以直接以 `java -jar target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar --server.port=18080` 启动，然后 `node scripts\smoke-live.mjs http://127.0.0.1:18080` 做真实自动流程冒烟（Node 18+，会等待真实截止时间约 12 秒）。
+本地验证时也可以直接以 `java -jar target\jiaoyi-ai-build-0.1.0-SNAPSHOT.jar --server.port=18080` 启动，然后 `node scripts\smoke-live.mjs http://127.0.0.1:18080` 做真实自动流程冒烟（Node 18+，会等待真实截止时间约 12 秒）。验证附件时，在应用和 MinIO 都启动后运行 `node scripts\attachments-smoke.mjs http://127.0.0.1:18080`（会等待真实截止时间约 20 秒）。
 
 ### 演示账号
 
@@ -121,6 +135,22 @@ JIAOYI_FINANCE_CALLBACK_SECRET=... # 担保通道回调 HMAC 共享密钥；默�
 2. **专家评审**：新建草稿选择评审规则 `EXPERT_SCORE_V1`，在专家面板确认 3 名评分专家 + 1 名复核人 → 发布、供应商投标、到期自动进入“专家评审” → 分别用 `expert1`、`expert2`、`expert3` 在任务面板提交独立评分 → 用 `expert_reviewer` 查看全部评分后确认或退回；确认后才生成排名、候选人和公示。
 3. **公告与异议**：公示开始后页面显示候选人公告，供应商可在公示期提交异议/投诉；案件未决或成立时采购人的定标按钮被禁用；采购人处理异议/监管处理投诉为“驳回”后解除阻断，认定“成立”后只能终止采购并归档。
 4. **对账**：监管在列表页展开“通道对账”，提交 `channel/asOf/lines` JSON 或调用 `POST /api/finance/reconciliations`，查看匹配、金额不符、状态不符、仅内部、仅外部五类差异。
+
+附件演示（演示级 MinIO）：
+
+1. 运行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\minio-demo.ps1 start`；它会在
+   `.local/minio-data` 启动 MinIO（S3 `http://127.0.0.1:9000`、控制台 `http://127.0.0.1:9001`）并
+   创建私有桶 `jiaoyi-attachments`。已有 `jiaoyi_ai` 库要先执行一次 `V004__attachments.sql`。
+2. `buyer` 新建草稿 → 在详情顶部“招标文件”上传 PDF/DOCX/XLSX/ZIP/图片（单个 ≤100MB）→ 发布。
+   发布后招标文件冻结，只可下载；草稿内有仍未 complete 的上传时发布会返回 409。
+3. `supplier_a` 在“提交密封投标”选择一个“投标文件”（可选，单个 ≤100MB），提交时浏览器先用
+   AES-256-GCM 加密文件，再直传 MinIO；文件密钥随原有 RSA 密封信封提交。开标前列表/下载不会返回
+   密钥或下载凭证；重复提交新版本需要重新上传附件，旧版本及其附件记录仍保留。
+4. 到点自动开标后，采购人/监管/本标段分配专家/提交该投标的供应商会看到“投标文件”列表和“下载并解密”，
+   其他供应商 403。下载后浏览器解密并校验 SHA-256；摘要不一致会拒绝保存。演示级限制：不做分片上传、
+   断点续传、病毒扫描、隔离区、对象锁或外部 KMS。
+5. 真实 MinIO 冒烟：`node scripts\attachments-smoke.mjs http://127.0.0.1:18080`（应用和 MinIO 已启动；
+   需要演示账号）。2026-12-23 本机已跑通：`ATTACHMENTS SMOKE OK — lot #20`。
 
 > 浏览器 WebCrypto 只在安全上下文可用：请走 `http://127.0.0.1`/`http://localhost` 或 HTTPS，不要用局域网明文 IP 的 HTTP。
 
@@ -251,10 +281,19 @@ UTC（协调世界时）是全球统一的时间参考系。**UTC 时间点**是
 - 仅 `SUPERVISOR` 可访问 `GET /api/supervision/summary`、`GET /api/supervision/lots?status=&keyword=&from=&to=&page=&size=`、`GET /api/supervision/lots/export.csv`、`GET /api/supervision/audit/export.csv`。列表按标段创建时间 UTC 闭区间筛选，`size` 上限 100。
 - 标段 CSV 与审计 CSV 均带 UTF-8 BOM、CRLF 行尾，正确转义逗号/双引号/换行，对以 `=`、`+`、`-`、`@`、制表符或回车开头的单元格前置单引号防公式注入。
 
-### 3.12 归档快照 v2 与阶段边界
+### 3.12 归档快照 v3 与阶段边界
 
-- 归档快照版本为 `2`，新增 `announcements`、`financeBonds`、`financeOrders`、`objectionCases`、`expertReviews`、`expertScores`；摘要仍按持久化 JSON 原文字节 SHA-256 计算。快照是“归档时点”版本：交易主数据不可修改，但归档后到达的担保/订单回调仍会更新担保与订单并追加全局审计。
+- 归档快照版本为 `3`，在 v2 字段（`announcements`、`financeBonds`、`financeOrders`、`objectionCases`、`expertReviews`、`expertScores`）基础上增加 `attachments`（仅元数据，不含文件密钥/IV/对象键）；摘要仍按持久化 JSON 原文字节 SHA-256 计算。快照是“归档时点”版本：交易主数据不可修改，但归档后到达的担保/订单回调仍会更新担保与订单并追加全局审计。
 - 担保通道、专家评审与对账在本阶段是真实数据库状态机 + 签名回调/外部对账单模拟，不连接真实银行或支付机构；专家评分规则为固定单值 0–100 总分，不包含多维度权重配置。
+
+### 3.13 附件（演示级 MinIO）
+
+- 新增 `V004__attachments.sql` 的 `attachment` 表只存元数据（原文件名、MIME、明文大小、SHA-256、对象键、归属、状态、投标版本）；文件字节只进 MinIO，私有桶 `jiaoyi-attachments`，不提供公开 URL。
+- 招标文件：`POST /api/lots/{id}/attachments`（`kind=TENDER`，采购人、仅草稿，≤10 个）→ 浏览器预签名 PUT → `POST /api/attachments/{id}/complete`（校验对象大小并复制到最终键）→ 发布后冻结。`publish` 遇到 `PENDING` 招标附件会拒绝。
+- 投标文件：供应商在投标期上传（`kind=BID`，单个 ≤100MB，需先 `complete` 为 READY），浏览器用独立 AES-256-GCM 密钥加密整个文件，明文 SHA-256、大小、文件名登记在服务端；文件密钥与 IV 放进原有加密报价 JSON 的 `attachment` 字段（`{id,key,iv}`），提交投标时信封外再带 `attachmentId`，事务里将附件 `READY → BOUND` 并绑定 `bid_revision_id`。幂等指纹包含 `attachmentId`，无附件旧请求的指纹与响应保持兼容。
+- 开标只处理当前版本：`BidPayloadCodec` 严格校验 `attachment`（id 正整数、key 32 字节、iv 12 字节、无未知字段）；`OpeningService` 核对绑定附件与载荷描述一致后 `BOUND → OPENED`，写入 `file_key`/`file_iv`，附件缺失或不匹配的投标记 `INVALID`。开标不访问 MinIO。
+- 下载：`GET /api/attachments/{id}/download` 每次重新鉴权并返回 300 秒有效的预签名 GET 地址与（仅 BID 开标后）`fileKey`/`iv`/`sha256`。招标文件沿用标段详情可见性；投标文件只允许 `SUPERVISOR`、项目采购人、本标段已分配评分/复核专家、附件所属供应商，且需开标后 `OPENED` 状态。浏览器解密后核对 SHA-256，错误密钥或篡改密文会被 GCM 拒绝。
+- 演示边界：只做单文件预签名直传，**不做分片/断点续传、病毒扫描、quarantine、对象锁、外部 KMS**；生产前必须补充这些能力。`scripts/minio-demo.ps1` 下载固定版本的官方 GitHub Release Windows 二进制并校验 SHA-256，不依赖当前已停止发布的社区 Docker 镜像；`scripts/attachments-smoke.mjs` 用 Node WebCrypto 跑真实 MinIO 链路的冒烟。
 
 ## 4. API 速览
 
@@ -272,8 +311,13 @@ UTC（协调世界时）是全球统一的时间参考系。**UTC 时间点**是
 | `POST /api/lots/{id}/award` | 采购人本人组织 | 仅 PUBLICITY 且公示期满；授予第一候选人 |
 | `POST /api/lots/{id}/archive` | 采购人本人组织 | 归档生成快照；已归档幂等返回原快照 |
 | `GET /api/lots/{id}/audit` | 采购人本人组织/监管 | 本标段审计时间线 |
-| `POST /api/lots/{id}/bids`，请求头 `Idempotency-Key` | 供应商 | 提交/替换密封投标，返回回执 |
+| `POST /api/lots/{id}/bids`，请求头 `Idempotency-Key` | 供应商 | 提交/替换密封投标，返回回执；请求体可选 `attachmentId` 绑定 READY 投标附件 |
 | `POST /api/lots/{id}/bids/withdraw` | 供应商 | 截止前撤回当前投标 |
+| `POST /api/lots/{id}/attachments` | 采购人（TENDER，仅草稿）/ 供应商（BID，仅投标期） | 创建上传意图，返回预签名 PUT 地址、必需请求头与过期时间 |
+| `POST /api/attachments/{id}/complete` | 上传人（同组织） | 确认对象已上传，校验大小并置 READY（幂等） |
+| `DELETE /api/attachments/{id}` | 采购人本人组织 | 仅草稿期招标文件；发布后拒绝 |
+| `GET /api/lots/{id}/attachments` | 有标段查看权限的登录用户 | 返回附件元数据（不含对象键/密钥/IV）；投标文件按角色授权 |
+| `GET /api/attachments/{id}/download` | 有权限的登录用户 | 短时下载地址、明文 SHA-256、加密标记；投标文件开标后返回 `fileKey`/`iv` |
 | `GET /api/audit/verify` | 采购人/监管 | 校验全局审计链 |
 | `POST /api/lots/{id}/bonds` | 供应商 | 申请现金保证金/银行保函（金额取标段要求） |
 | `GET /api/lots/{id}/bonds` | 供应商本人/采购人本人/监管 | 查询担保与订单状态 |
@@ -309,19 +353,21 @@ mvn test
 
 2026-12-20 新增模拟成功回调后本机 `mvn test` 结果：**Tests run: 70, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS**（真实 MySQL 5.7.30）。
 
+2026-12-23 新增演示级 MinIO 附件后本机 `mvn test` 结果：**Tests run: 91, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS**（真实 MySQL 5.7.30，29 个测试类）。
+
 | 测试类 | 数量 | 验证点 |
 |---|---:|---|
 | `LowestPriceEvaluatorTest` | 4 | 最低价与排名；限价含等于、超限/非法无效；同价按提交时间再按 bidId；无有效报价流标 |
 | `LotStatusTest` | 3 | 允许迁移矩阵；越过阶段禁止；披露标志随阶段 |
 | `SealCodecTest` | 4 | 加解密往返；篡改密文被 GCM 拒绝；错密钥是系统错误；坏形状/超大小拒绝 |
-| `BidPayloadCodecTest` | 3 | 合法载荷规范化；未知字段/小数/缺失/非对象拒绝；边界校验 |
+| `BidPayloadCodecTest` | 3 | 合法载荷规范化；未知字段/小数/缺失/非对象拒绝；边界校验（附件描述新增 2 个见下表） |
 | `TenderingFlowIntegrationTest` | 1 | MockMvc 真实 HTTP 全流程：权限、草稿/发布冻结、密封提交、重放、重提、截止拒绝、开标/评审/公示/定标/归档、审计链校验 |
 | `BidDeadlineIntegrationTest` | 1 | deadline−1ms 接受、deadline 整点拒绝且回滚无残留；截止前不得开标；重放回执不变 |
 | `ConcurrencyIntegrationTest` | 3 | 6 并发同 key 只一个版本/一条审计；不同供应商并发全部接受且每供应商只有最新版参与；5 并发开标/评审/公示各只迁移一次 |
 | `EdgeCasesIntegrationTest` | 3 | 撤回→重提版本；篡改密文在开标记无效而不阻塞他人；只有撤回投标导致 FAILED 且可归档不可定标 |
 | `AuditTamperIntegrationTest` | 3 | 改字段、删除尾条、重算本条哈希都会断链并被定位 |
 | `AuditConcurrencyIntegrationTest` | 1 | 另一事务持续追加审计的同时反复校验，不再因 READ COMMITTED 下两次读的间隙误报断链（`verify()` 使用 REPEATABLE_READ 一致性快照） |
-| `WebSurfaceIntegrationTest` | 3 | 静态 SPA 可公网读取、不存在静态资源 404；公钥不含私钥；业务 API 未登录 401；第二阶段 SPA 入口、模拟成功入口与回调脚本存在 |
+| `WebSurfaceIntegrationTest` | 3 | 静态 SPA 可公网读取、不存在静态资源 404；公钥不含私钥；业务 API 未登录 401；第二阶段 SPA 与附件上传/解密入口存在 |
 
 第二阶段新增用例：
 
@@ -339,7 +385,16 @@ mvn test
 | `ExpertScoreRankerTest` | 2 | 总分→报价→提交时间→投标 ID 的稳定排序 |
 | `ExpertReviewIntegrationTest` | 3 | 面板校验与身份隐藏、独立评分可见性、覆盖/范围/重复提交、复核退回新轮、确认排名、重复确认防重、无有效投标仍固化无效结论 |
 | `CsvWriterTest` | 2 | CSV 转义、BOM/CRLF、公式注入前缀防护 |
-| `SupervisionIntegrationTest` | 3 | 监管总览/筛选/分页/权限、CSV 导出安全、归档快照 v2 字段与摘要 |
+| `SupervisionIntegrationTest` | 3 | 监管总览/筛选/分页/权限、CSV 导出安全、归档快照 v3 与附件元数据摘要 |
+
+2026-12-23 附件新增用例（21 个）：
+
+| 测试类 | 数量 | 验证点 |
+|---|---:|---|
+| `TenderAttachmentIntegrationTest` | 7 | 招标文件上传意图/直传/complete、发布冻结、待完成时禁止发布、草稿删除、元数据/角色校验、大小不一致、PENDING 对采购人可见可取消 |
+| `BidAttachmentIntegrationTest` | 6 | 投标期上传、GCM 密文长度、提交绑定与幂等重放、他人/未就绪/不存在附件拒绝、换附件重放冲突、新版本附件 |
+| `BidAttachmentOpeningIntegrationTest` | 6 | 密封载荷附件描述、开标校验与密钥落库、不匹配判无效、开标前禁止下载、列表脱敏、授权下载与撤回版本 |
+| `BidPayloadCodecTest`（新增 2 个） | +2 | 合法附件描述规范化；非法 key/iv/ID/未知字段/数组/null 拒绝 |
 
 除自动化测试外，本次还做了两项实机验证（日志在 `.local/`，已被 git 忽略）：
 
@@ -347,6 +402,9 @@ mvn test
 - **无头 Edge 页面冒烟**：用 Playwright Core 驱动本机 Edge，实际点击登录、新建草稿、发布、三个供应商无痕上下文 WebCrypto 投标（A 两版）、等待自动流程、在公示期满后定标、归档、查看审计时间线和全局校验，输出 `UI SMOKE OK` 且无页面错误或非预期控制台错误。
 
 第二阶段在 2026-12-19 又用真实打包应用（18080 端口、本机 MySQL）复验：原有 `UI SMOKE OK` 仍然通过；新增无头 Edge 点击脚本覆盖专家面板创建、两名供应商投标、三名专家独立评分、复核确认、采购人驳回异议后定标、监管筛选/CSV 下载/对账，以及现金担保申请→验签回调→担保生效后投标→银行保函申请；两次均无页面/控制台错误，输出 `PHASE2 UI SMOKE OK`、`PHASE2 FINANCE UI SMOKE OK`。`scripts/finance-callback.mjs` 亦对真实待处理银行保函订单返回 200 且担保 `ACTIVE`。
+
+2026-12-23 使用真实打包应用（18080 端口、本机 MySQL `jiaoyi_ai`）与本地 MinIO `RELEASE.2025-09-07T16-13-09Z` 完成附件冒烟：
+`node scripts\attachments-smoke.mjs http://127.0.0.1:18080` 输出 `ATTACHMENTS SMOKE OK — lot #20`；修复评审发现后重打包复验输出 `ATTACHMENTS SMOKE OK — lot #21`。验证了招标/投标附件预签名直传、投标文件 AES-GCM 加密与密封绑定、开标前不暴露密钥、自动开标后采购人解密并校验 SHA-256、其他供应商 403 以及篡改密文被拒绝。MinIO 中该标段招标文件 49 字节、投标文件 65 字节（49 字节明文 + 16 字节 GCM 标签），桶 `jiaoyi-attachments` 为 private。本机需先对 `jiaoyi_ai` 执行一次 `V004__attachments.sql`（应用不自动建表）。
 
 ## 6. 目录结构
 
@@ -361,10 +419,14 @@ jiaoyi-ai-build/
 │  ├─ superpowers/specs/2026-12-19-phase2-governance-design.md  第二阶段设计
 │  ├─ superpowers/specs/2026-12-20-finance-simulated-success-callback-design.md  模拟担保成功回调接口设计
 │  ├─ superpowers/plans/2026-12-20-finance-simulated-success-callback.md  对应实现计划
+│  ├─ superpowers/specs/2026-12-22-attachments-minio-design.md  演示级 MinIO 附件设计
+│  ├─ superpowers/plans/2026-12-22-attachments-minio.md  附件实现计划
 │  └─ screenshots/                      无头 Edge 实机截图（登录、密封、公示结果、归档审计）
 ├─ scripts/
 │  ├─ local-mysql.ps1                   可选：项目隔离 MySQL（3307）启停 + 幂等执行版本化 SQL
 │  ├─ smoke-live.mjs                    真实服务 + Node WebCrypto 端到端冒烟
+│  ├─ minio-demo.ps1                    本地演示 MinIO 启停 + 私有桶初始化（固定版二进制）
+│  ├─ attachments-smoke.mjs             真实 MinIO 附件冒烟（加密直传、开标后解密校验）
 │  └─ finance-callback.mjs              本地生成 Hmac 签名担保回调（密钥只从环境变量读取）
 └─ src/
    ├─ main/java/com/jiaoyi/
@@ -374,6 +436,7 @@ jiaoyi-ai-build/
    │  ├─ project/ lot/                  项目草稿/发布、标段状态与行锁 SQL
    │  ├─ bid/                           WebCrypto 兼容信封加解密、载荷校验、BidService 幂等提交/撤回
    │  ├─ opening/ evaluation/           开标、最低价纯函数评审、结果持久化
+   │  ├─ attachment/                   附件元数据、MinIO 端口与实现、授权下载
    │  ├─ finance/                       担保状态机、回调验签幂等、结算补偿、对账
    │  ├─ announcement/ objection/       公告快照、异议投诉与定标阻断
    │  ├─ expert/                        专家面板、独立评分、复核退回与排名
@@ -387,6 +450,7 @@ jiaoyi-ai-build/
    │  ├─ db/schema/V001__init.sql       第一阶段表结构
    │  ├─ db/schema/V002__phase2.sql     第二阶段新增九张表（含唯一约束生成列）
    │  ├─ db/schema/V003__phase2_hardening.sql  回调事件键大小写敏感加固
+   │  ├─ db/schema/V004__attachments.sql  附件元数据表（文件字节在 MinIO）
    │  └─ static/                        index.html、app.js、styles.css（无外部 CDN）
    └─ test/
       ├─ resources/application-test.yml 测试库、测试 profile 幂等执行同一 SQL 脚本、禁用调度与演示数据
@@ -395,7 +459,8 @@ jiaoyi-ai-build/
 
 ## 7. 数据库与运维约束
 
-- **不使用 Flyway/Liquibase**。变更做法：新增 `src/main/resources/db/schema/V002__phase2.sql`、`V003__phase2_hardening.sql` 等纯 SQL，先评审、在测试库演练、由 DBA/发布流程按版本顺序执行并留执行记录；生产 `spring.sql.init.mode=never`，应用不自动建表/改表。测试 profile 为让 70 个自动化测试自初始化，按顺序幂等执行 `V001__init.sql`、`V002__phase2.sql`、`V003__phase2_hardening.sql`。
+- **不使用 Flyway/Liquibase**。变更做法：新增 `src/main/resources/db/schema/V002__phase2.sql`、`V003__phase2_hardening.sql`、`V004__attachments.sql` 等纯 SQL，先评审、在测试库演练、由 DBA/发布流程按版本顺序执行并留执行记录；生产 `spring.sql.init.mode=never`，应用不自动建表/改表。测试 profile 为让 91 个自动化测试自初始化，按顺序幂等执行 `V001__init.sql`、`V002__phase2.sql`、`V003__phase2_hardening.sql`、`V004__attachments.sql`。
+- **附件只存元数据**：`attachment` 表不保存文件字节/路径以外的磁盘副本；对象键由服务端随机生成，最终键不包含原文件名。本地 MinIO 数据在 `.local/minio-data`；此目录与下载的演示二进制均在 `.gitignore` 的 `.local/` 下。生产前要换成受管对象存储、独立密钥与访问策略，并补分片/病毒扫描/对象锁。
 - 金额一律 `BIGINT` 分；时间一律 UTC `DATETIME(3)`，JVM 用 `Instant`/UTC `LocalDateTime`；JDBC 连接 `serverTimezone=UTC`，MyBatis-Plus 通过 `UtcInstantTypeHandler` 按 UTC 读写时间。
 - 关键 SQL 的兼容性：使用 `LOCK IN SHARE MODE`（5.7/8.0 均支持）、`ON DUPLICATE KEY UPDATE`、普通 `FOR UPDATE`，**未使用** `SKIP LOCKED` 或窗口函数。测试机器 MySQL 5.7.30；生产推荐 MySQL 8.0。
 - 生产建议：独立运行时数据库账号只授予业务所需权限（审计日志只 `SELECT, INSERT`）；开启备份/PITR；把定时任务告警接入监控；HTTPS 终止与 WAF；限制上传/请求大小；日志脱敏（当前未记录请求体，报价明文从不到服务端直到开标内存处理）。
@@ -406,7 +471,7 @@ jiaoyi-ai-build/
 按之前定的节奏：**先打牢这条线，再扩能力**。
 
 1. 第二阶段已完成：资金与保函（保证金/保函状态机、回调验签幂等、对账）；公告与异议投诉（公示期异议对定标门的影响）；专家评审（独立评分/复核）；监管查询与导出。后续需替换真实银行/支付通道并接入独立密钥托管、电子签章与统一身份。
-2. 附件招标文件/投标文件：对象存储（先选型：托管 OSS、Ceph RGW、SeaweedFS 等），预签名分片直传、加密信封同时封装对象密钥、临时区/隔离扫描/正式区对象锁；不要把大文件留在数据库或本地磁盘。
+2. 附件招标文件/投标文件（**2026-12-23 已完成演示级 MinIO 闭环**）：预签名直传、加密信封同时封装对象密钥、私有桶、授权下载解密均已在 `V004` 和 §3.13 落地。生产化还差：分片/断点续传、病毒扫描与隔离区、对象锁/WORM、外部 KMS、存储配额与运维监控；当前不把附件字节放进数据库。
 3. 企业身份、CA、电子签章、可信时间戳；独立密钥托管；配置/规则管理与审计锚定。
 4. 多地区部署（同一代码+配置/规则版本，区域单元隔离）与其他交易方式、规则引擎化受控规则（只用在适合且可冻结可复算的部分）。
 

@@ -7,6 +7,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -101,13 +103,20 @@ class SupervisionIntegrationTest extends IntegrationTestBase {
     }
 
     @Test
-    void archiveSnapshotVersionTwoContainsPhaseTwoSectionsAndStableHash() throws Exception {
+    void archiveSnapshotVersionThreeContainsAttachmentsAndStableHash() throws Exception {
         long lotId = json(mvc.perform(post("/api/lots").with(httpBasic("buyer", PASSWORD))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(
                                 draft("归档快照项目", 1000000, T0.plusSeconds(3600), 60))))
                 .andExpect(status().isCreated())).path("lot").path("id").asLong();
         postAs("/api/lots/" + lotId + "/publish", "buyer").andExpect(status().isOk());
+        jdbc.update("""
+                INSERT INTO attachment (lot_id, kind, owner_org_id, uploaded_by, original_name, content_type,
+                    size_bytes, sha256, object_key, status, created_at, completed_at)
+                VALUES (?, 'TENDER', ?, ?, '归档招标文件.pdf', 'application/pdf', 3, ?, ?, 'READY', ?, ?)
+                """, lotId, buyerOrgId, buyerId, Hashes.sha256Hex("abc"),
+                "attachments/tender/fixture-archive", LocalDateTime.ofInstant(T0, ZoneOffset.UTC),
+                LocalDateTime.ofInstant(T0, ZoneOffset.UTC));
         clock.set(T0.plusSeconds(3601));
         worker.runDueWork();
         JsonNode archived = json(postAs("/api/lots/" + lotId + "/archive", "buyer")
@@ -115,11 +124,17 @@ class SupervisionIntegrationTest extends IntegrationTestBase {
         String snapshotJson = jdbc.queryForObject(
                 "SELECT snapshot_json FROM archive_record WHERE lot_id = ?", String.class, lotId);
         JsonNode snapshot = objectMapper.readTree(snapshotJson);
-        assertThat(snapshot.path("schemaVersion").asText()).isEqualTo("2");
+        assertThat(snapshot.path("schemaVersion").asText()).isEqualTo("3");
         for (String field : new String[] {"announcements", "financeBonds", "financeOrders",
-                "objectionCases", "expertReviews", "expertScores"}) {
+                "objectionCases", "expertReviews", "expertScores", "attachments"}) {
             assertThat(snapshot.path(field).isArray()).as("快照应包含数组字段 %s", field).isTrue();
         }
+        assertThat(snapshot.path("attachments")).hasSize(1);
+        JsonNode attachment = snapshot.path("attachments").get(0);
+        assertThat(attachment.path("originalName").asText()).isEqualTo("归档招标文件.pdf");
+        assertThat(attachment.has("fileKey")).isFalse();
+        assertThat(attachment.has("fileIv")).isFalse();
+        assertThat(attachment.has("objectKey")).isFalse();
         assertThat(Hashes.sha256Hex(snapshotJson))
                 .isEqualTo(archived.path("archive").path("snapshotSha256").asText());
     }

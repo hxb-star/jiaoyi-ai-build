@@ -10,9 +10,14 @@ import java.util.Map;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.jiaoyi.attachment.Attachment;
+import com.jiaoyi.attachment.AttachmentKind;
+import com.jiaoyi.attachment.AttachmentRepository;
+import com.jiaoyi.attachment.AttachmentStatus;
 import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
 import com.jiaoyi.bid.Bid;
+import com.jiaoyi.bid.BidAttachmentDescriptor;
 import com.jiaoyi.bid.BidDecryptionException;
 import com.jiaoyi.bid.BidPayloadCodec;
 import com.jiaoyi.bid.BidRepository;
@@ -43,17 +48,20 @@ public class OpeningService {
 
     private final LotRepository lots;
     private final BidRepository bids;
+    private final AttachmentRepository attachments;
     private final OpeningRepository openings;
     private final SealCodec sealCodec;
     private final BidPayloadCodec payloadCodec;
     private final AuditService audit;
     private final TimeSource timeSource;
 
-    public OpeningService(LotRepository lots, BidRepository bids, OpeningRepository openings,
+    public OpeningService(LotRepository lots, BidRepository bids, AttachmentRepository attachments,
+                          OpeningRepository openings,
                           SealCodec sealCodec, BidPayloadCodec payloadCodec, AuditService audit,
                           TimeSource timeSource) {
         this.lots = lots;
         this.bids = bids;
+        this.attachments = attachments;
         this.openings = openings;
         this.sealCodec = sealCodec;
         this.payloadCodec = payloadCodec;
@@ -80,6 +88,7 @@ public class OpeningService {
         int decrypted = 0;
         int invalid = 0;
         List<Map<String, Object>> perBidEvents = new ArrayList<>();
+        List<Map<String, Object>> attachmentEvents = new ArrayList<>();
 
         for (Bid bid : sealed) {
             BidRevision revision = bids.findRevision(bid.id(), bid.currentVersion())
@@ -92,8 +101,25 @@ public class OpeningService {
             try {
                 byte[] plaintext = sealCodec.unseal(revision.envelope());
                 ParsedBidPayload parsed = payloadCodec.parseAndCanonicalize(plaintext);
+                Attachment boundAttachment = validateAttachment(lotId, bid, revision,
+                        parsed.payload().attachment());
                 openings.insert(lotId, bid.id(), revision.versionNo(), bid.supplierOrgId(),
                         OpeningOutcome.DECRYPTED, parsed.payload().priceCents(), parsed.canonicalJson(), null, now);
+                if (boundAttachment != null) {
+                    BidAttachmentDescriptor descriptor = parsed.payload().attachment();
+                    if (attachments.markOpened(boundAttachment.id(), descriptor.key(), descriptor.iv(), now) != 1) {
+                        throw new IllegalStateException("投标附件状态在开标时发生变化: attachmentId=" + boundAttachment.id());
+                    }
+                    event.put("attachmentId", boundAttachment.id());
+                    Map<String, Object> attachmentEvent = new LinkedHashMap<>();
+                    attachmentEvent.put("attachmentId", boundAttachment.id());
+                    attachmentEvent.put("bidId", bid.id());
+                    attachmentEvent.put("revisionNo", revision.versionNo());
+                    attachmentEvent.put("fileName", boundAttachment.originalName());
+                    attachmentEvent.put("sizeBytes", boundAttachment.sizeBytes());
+                    attachmentEvent.put("sha256", boundAttachment.sha256());
+                    attachmentEvents.add(attachmentEvent);
+                }
                 decrypted++;
                 event.put("outcome", "DECRYPTED");
                 event.put("priceCents", parsed.payload().priceCents());
@@ -130,8 +156,30 @@ public class OpeningService {
         for (Map<String, Object> event : perBidEvents) {
             audit.append(lotId, com.jiaoyi.audit.Actor.SYSTEM, AuditAction.BID_OPENED, event);
         }
+        for (Map<String, Object> event : attachmentEvents) {
+            audit.append(lotId, com.jiaoyi.audit.Actor.SYSTEM, AuditAction.BID_ATTACHMENT_OPENED, event);
+        }
 
         return new OpeningSummary(lotId, LotStatus.OPENED.name(), true, now, sealed.size(), decrypted, invalid);
+    }
+
+    private Attachment validateAttachment(long lotId, Bid bid, BidRevision revision,
+                                          BidAttachmentDescriptor descriptor) {
+        Attachment bound = attachments.findByBidRevisionId(revision.id()).orElse(null);
+        if (bound == null) {
+            if (descriptor != null) {
+                throw new InvalidBidPayloadException("投标附件与密封信封不一致");
+            }
+            return null;
+        }
+        if (descriptor == null || descriptor.id() != bound.id()
+                || bound.kind() != AttachmentKind.BID
+                || bound.lotId() != lotId
+                || bound.ownerOrgId() != bid.supplierOrgId()
+                || bound.status() != AttachmentStatus.BOUND) {
+            throw new InvalidBidPayloadException("投标附件与密封信封不一致");
+        }
+        return bound;
     }
 
     private OpeningSummary existingSummary(TenderLot lot) {

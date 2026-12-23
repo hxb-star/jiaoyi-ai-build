@@ -55,11 +55,18 @@ class WebSurfaceIntegrationTest extends IntegrationTestBase {
                         containsString("bond-form"),
                         containsString("objection-form"),
                         containsString("supervision-filter-form"),
-                        containsString("/simulate-success"))))
+                        containsString("/simulate-success"),
+                        containsString("tender-upload-form"),
+                        containsString("bid-file"),
+                        containsString("/attachments"),
+                        containsString("crypto.subtle.decrypt"))))
                 .andReturn();
         org.assertj.core.api.Assertions.assertThat(
                         appJs.getResponse().getContentAsString(StandardCharsets.UTF_8))
                 .contains("模拟渠道成功");
+        org.assertj.core.api.Assertions.assertThat(
+                        appJs.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .contains("摘要校验失败");
         org.assertj.core.api.Assertions.assertThat(Files.exists(Path.of("scripts/finance-callback.mjs")))
                 .isTrue();
     }

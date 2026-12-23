@@ -2,6 +2,7 @@ package com.jiaoyi.web;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -285,8 +286,10 @@ public final class ApiDtos {
      * @param wrappedKey 经 RSA-OAEP 包装的 AES-256 数据密钥
      * @param iv AES-256-GCM 使用的 12 字节初始化向量
      * @param ciphertext AES-256-GCM 密文，含 16 字节认证标签
+     * @param attachmentId 可选：要与本投标版本绑定的 READY 投标附件 ID
      */
-    public record SealedEnvelopeRequest(String keyId, String wrappedKey, String iv, String ciphertext) {
+    public record SealedEnvelopeRequest(String keyId, String wrappedKey, String iv, String ciphertext,
+                                        Long attachmentId) {
     }
 
     /**
@@ -300,5 +303,84 @@ public final class ApiDtos {
      */
     public record BidReceiptResponse(
             long bidId, long lotId, int versionNo, String ciphertextSha256, Instant submittedAt) {
+    }
+
+    /**
+     * 创建附件上传意图的请求体。
+     *
+     * @param kind 附件种类：TENDER 招标文件或 BID 投标文件
+     * @param fileName 原始文件名，最多 255 个字符且不能含路径分隔符
+     * @param contentType 原始 MIME 类型
+     * @param sizeBytes 明文文件字节数，必须为正数且不超过上限
+     * @param sha256 明文文件 SHA-256（64 位十六进制）
+     */
+    public record AttachmentUploadRequest(
+            String kind, String fileName, String contentType, Long sizeBytes, String sha256) {
+    }
+
+    /**
+     * 附件上传意图响应。
+     *
+     * @param id 附件 ID
+     * @param status 附件状态编码，新创建时为 PENDING
+     * @param uploadUrl 浏览器直接 PUT 的预签名地址
+     * @param headers 浏览器必须原样携带的请求头
+     * @param expiresAt 上传凭证过期时间（UTC）
+     */
+    public record AttachmentUploadResponse(
+            long id, String status, String uploadUrl, Map<String, String> headers, Instant expiresAt) {
+    }
+
+    /**
+     * 附件元数据视图，不包含对象键、文件密钥或下载凭证。
+     *
+     * @param id 附件 ID
+     * @param lotId 所属标段 ID
+     * @param kind 附件种类编码
+     * @param originalName 原始文件名
+     * @param contentType 原始 MIME 类型
+     * @param sizeBytes 明文文件字节数
+     * @param sha256 明文文件 SHA-256
+     * @param status 附件状态编码
+     * @param bidRevisionId 绑定的投标版本 ID；未绑定为 null
+     * @param supplierName 归属组织名称；招标文件时为单位名称
+     * @param createdAt 创建时间（UTC）
+     * @param completedAt 上传完成确认时间（UTC）
+     * @param openedAt 开标校验成功时间（UTC）
+     */
+    public record AttachmentView(
+            long id, long lotId, String kind, String originalName, String contentType, long sizeBytes,
+            String sha256, String status, Long bidRevisionId, String supplierName,
+            Instant createdAt, Instant completedAt, Instant openedAt) {
+    }
+
+    /**
+     * 标段附件列表响应。
+     *
+     * @param tenderAttachments 当前用户可见的招标文件元数据
+     * @param bidAttachments 当前用户可见的投标文件元数据
+     * @param myBidAttachment 当前供应商当前投标版本的附件元数据，可为 null
+     */
+    public record LotAttachmentsResponse(
+            List<AttachmentView> tenderAttachments, List<AttachmentView> bidAttachments,
+            AttachmentView myBidAttachment) {
+    }
+
+    /**
+     * 附件下载凭证响应。
+     *
+     * @param url 短时下载地址；投标文件指向密文对象
+     * @param expiresAt 下载凭证过期时间（UTC）
+     * @param fileName 下载时使用的原始文件名
+     * @param contentType 原始 MIME 类型
+     * @param sizeBytes 明文文件字节数
+     * @param sha256 明文文件 SHA-256，供浏览器下载后校验
+     * @param encrypted 是否为浏览器端 AES-GCM 密文
+     * @param fileKey Base64 文件密钥；未加密或未开标时为 null
+     * @param iv Base64 12 字节 GCM 初始化向量；未加密或未开标时为 null
+     */
+    public record AttachmentDownloadResponse(
+            String url, Instant expiresAt, String fileName, String contentType, long sizeBytes, String sha256,
+            boolean encrypted, String fileKey, String iv) {
     }
 }

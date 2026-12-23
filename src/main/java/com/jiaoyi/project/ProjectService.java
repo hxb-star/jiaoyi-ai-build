@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.jiaoyi.attachment.AttachmentRepository;
 import com.jiaoyi.audit.Actor;
 import com.jiaoyi.audit.AuditAction;
 import com.jiaoyi.audit.AuditService;
@@ -45,17 +46,19 @@ public class ProjectService {
     private final ProjectRepository projects;
     private final LotRepository lots;
     private final LotExtensionRepository extensions;
+    private final AttachmentRepository attachments;
     private final UserRepository users;
     private final AuditService audit;
     private final TimeSource timeSource;
     private final String regionCode;
 
     public ProjectService(ProjectRepository projects, LotRepository lots, LotExtensionRepository extensions,
-                          UserRepository users, AuditService audit,
+                          AttachmentRepository attachments, UserRepository users, AuditService audit,
                           TimeSource timeSource, @Value("${app.region-code}") String regionCode) {
         this.projects = projects;
         this.lots = lots;
         this.extensions = extensions;
+        this.attachments = attachments;
         this.users = users;
         this.audit = audit;
         this.timeSource = timeSource;
@@ -138,6 +141,9 @@ public class ProjectService {
         if (EvaluationRules.EXPERT_SCORE_V1.equals(lot.evaluationRule()) && !expertPanelReady(lotId)) {
             throw ApiException.conflict("EXPERT_PANEL_REQUIRED",
                     "专家评审标段发布前必须配置 3 名启用评分专家和 1 名启用复核专家");
+        }
+        if (attachments.countPendingTender(lotId) > 0) {
+            throw ApiException.conflict("ATTACHMENT_UPLOAD_PENDING", "存在尚未上传完成的招标文件，不能发布");
         }
         if (lots.markPublished(lotId, now) != 1) {
             throw ApiException.conflict("CONCURRENT_STATE_CHANGE", "标段状态已变化，请刷新后重试");

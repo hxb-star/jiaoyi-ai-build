@@ -68,6 +68,10 @@
         EXPERT_REVIEW_READY: "专家评分齐备",
         EXPERT_REVIEW_RETURNED: "退回专家重新评分",
         EXPERT_REVIEW_CONFIRMED: "复核确认专家评分",
+        TENDER_ATTACHMENT_ADDED: "上传招标文件",
+        TENDER_ATTACHMENT_REMOVED: "删除招标文件",
+        BID_ATTACHMENT_UPLOADED: "上传投标文件",
+        BID_ATTACHMENT_OPENED: "开标校验投标文件",
         RECONCILIATION_COMPLETED: "完成通道对账"
     };
     const FLOW_BASE = [
@@ -95,7 +99,10 @@
         lastUpdated: null,
         listRequestSeq: 0,
         detailRequestSeq: 0,
-        context: { bonds: [], objections: [], announcements: [], expertReview: null },
+        context: {
+            bonds: [], objections: [], announcements: [], expertReview: null,
+            attachments: { tenderAttachments: [], bidAttachments: [], myBidAttachment: null }
+        },
         expertUsers: null,
         supervision: {
             summary: null, page: 0, size: 10, total: 0,
@@ -173,6 +180,27 @@
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
         return bytes;
+    }
+
+    function formatFileSize(bytes) {
+        if (bytes === null || bytes === undefined) return "—";
+        const size = Number(bytes);
+        if (!Number.isFinite(size) || size < 1024) return `${size} B`;
+        if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+        return `${(size / 1024 / 1024).toFixed(1)} MB`;
+    }
+
+    function bytesToHex(buffer) {
+        return Array.from(new Uint8Array(buffer))
+            .map((value) => value.toString(16).padStart(2, "0"))
+            .join("");
+    }
+
+    async function sha256Hex(buffer) {
+        if (!window.crypto || !window.crypto.subtle) {
+            throw new Error("当前浏览器不支持 WebCrypto；请使用 Chrome/Edge 并通过 localhost 或 HTTPS 访问");
+        }
+        return bytesToHex(await window.crypto.subtle.digest("SHA-256", buffer));
     }
 
     function toast(message, type) {
@@ -273,7 +301,10 @@
         state.lotId = null;
         state.view = "list";
         state.pendingSubmission = null;
-        state.context = { bonds: [], objections: [], announcements: [], expertReview: null };
+        state.context = {
+            bonds: [], objections: [], announcements: [], expertReview: null,
+            attachments: { tenderAttachments: [], bidAttachments: [], myBidAttachment: null }
+        };
         state.expertUsers = null;
         state.supervision.summary = null;
         state.supervision.total = 0;
@@ -520,7 +551,10 @@
         state.audit = [];
         state.verify = null;
         state.pendingSubmission = null;
-        state.context = { bonds: [], objections: [], announcements: [], expertReview: null };
+        state.context = {
+            bonds: [], objections: [], announcements: [], expertReview: null,
+            attachments: { tenderAttachments: [], bidAttachments: [], myBidAttachment: null }
+        };
         state.view = "detail";
         setHidden("#list-view", true);
         setHidden("#detail-view", false);
@@ -638,14 +672,17 @@
                 canSeeObjections ? optionalApi(`/api/lots/${lotId}/objections`, []) : Promise.resolve([]),
                 optionalApi("/api/public/announcements", []).then((list) =>
                     (Array.isArray(list) ? list : []).filter((item) => item.lotId === lotId)),
-                canSeeExpert ? optionalApi(`/api/lots/${lotId}/expert-review`, null) : Promise.resolve(null)
+                canSeeExpert ? optionalApi(`/api/lots/${lotId}/expert-review`, null) : Promise.resolve(null),
+                optionalApi(`/api/lots/${lotId}/attachments`,
+                    { tenderAttachments: [], bidAttachments: [], myBidAttachment: null })
             ]);
             if (expectedSeq !== state.detailRequestSeq || state.lotId !== lotId || state.view !== "detail") return;
             state.context = {
                 bonds: values[0] || [],
                 objections: values[1] || [],
                 announcements: values[2] || [],
-                expertReview: values[3] || null
+                expertReview: values[3] || null,
+                attachments: values[4] || { tenderAttachments: [], bidAttachments: [], myBidAttachment: null }
             };
         } catch (e) {
             if (e.status === 401) throw e;
@@ -751,6 +788,7 @@
         </section>`;
 
         let left = "";
+        left += renderAttachmentsPanel(detail);
         left += renderWinnerAndFailure(detail);
         left += renderOpeningPanel(detail);
         left += renderEvaluationPanel(detail);
@@ -809,6 +847,62 @@
                 <div><label>${isAwarded ? "中标人 · 已定标" : "第一中标候选人 · 公示中"}</label><strong>${esc(winner.supplierName)}</strong></div>
                 <div class="winner-price"><label>${isAwarded ? "中标价" : "候选人报价"}</label><strong>¥ ${formatYuan(winner.priceCents)}</strong></div>
             </div>`;
+        }
+        return html;
+    }
+
+    function renderAttachmentsPanel(detail) {
+        const { lot } = detail;
+        const me = state.me;
+        const fileState = (state.context && state.context.attachments)
+            || { tenderAttachments: [], bidAttachments: [], myBidAttachment: null };
+        const tenders = Array.isArray(fileState.tenderAttachments) ? fileState.tenderAttachments : [];
+        const bids = Array.isArray(fileState.bidAttachments) ? fileState.bidAttachments : [];
+        const canManageTender = me.role === "PURCHASER" && lot.manage && lot.status === "DRAFT";
+        let html = "";
+        if (tenders.length || canManageTender) {
+            const rows = tenders.length
+                ? `<div class="attachment-list">${tenders.map((item) => {
+                    const pendingAttachment = item.status === "PENDING";
+                    return `<div class="attachment-row">
+                        <div class="attachment-name"><strong>${esc(item.originalName)}</strong>
+                            <span class="muted small">${pendingAttachment ? "未完成 · " : ""}${formatFileSize(item.sizeBytes)} · ${formatDateTime(item.createdAt)}</span></div>
+                        <div class="attachment-actions">
+                            ${pendingAttachment ? "" : `<button class="btn btn-outline btn-sm" type="button" data-action="download-attachment" data-attachment-id="${item.id}">下载</button>`}
+                            ${canManageTender ? `<button class="btn btn-danger btn-sm" type="button" data-action="delete-tender-attachment" data-attachment-id="${item.id}">${pendingAttachment ? "取消上传" : "删除"}</button>` : ""}
+                        </div>
+                    </div>`;
+                }).join("")}</div>`
+                : `<p class="panel-note">暂无招标文件。</p>`;
+            html += `<section class="panel">
+                <div class="panel-head"><div><p class="panel-kicker">TENDER DOCUMENTS</p><h2>招标文件</h2></div></div>
+                <div class="panel-body">
+                    ${rows}
+                    ${canManageTender ? `<form id="tender-upload-form" class="inline-form attachment-upload-form" autocomplete="off">
+                        <label class="field"><span>上传招标文件（单个 ≤100MB）</span>
+                            <input id="tender-file" type="file" accept=".pdf,.docx,.xlsx,.zip,.png,.jpg,.jpeg" required>
+                        </label>
+                        <button class="btn btn-primary btn-sm" type="submit">上传招标文件</button>
+                    </form>` : ""}
+                    <p class="panel-note">${canManageTender ? "草稿期可上传或删除；发布后招标文件冻结，仅可下载。" : "招标文件随标段发布冻结，仅可下载。"} 本地 MinIO 演示。</p>
+                </div>
+            </section>`;
+        }
+        if (bids.length) {
+            const rows = bids.map((item) => `<div class="attachment-row">
+                <div class="attachment-name"><strong>${esc(item.originalName)}</strong>
+                    <span class="muted small">${esc(item.supplierName || "")} · ${formatFileSize(item.sizeBytes)} · 开标校验通过</span></div>
+                <div class="attachment-actions">
+                    <button class="btn btn-outline btn-sm" type="button" data-action="download-attachment" data-attachment-id="${item.id}">下载并解密</button>
+                </div>
+            </div>`).join("");
+            html += `<section class="panel">
+                <div class="panel-head"><div><p class="panel-kicker">SEALED BID DOCUMENTS</p><h2>投标文件</h2></div></div>
+                <div class="panel-body">
+                    <div class="attachment-list">${rows}</div>
+                    <p class="panel-note">投标文件在浏览器内加密后上传，仅授权账号可取得下载凭证与解密参数；下载后在浏览器内解密并校验 SHA-256。本地 MinIO 演示。</p>
+                </div>
+            </section>`;
         }
         return html;
     }
@@ -1065,9 +1159,13 @@
     function receiptHtml(myBid) {
         if (!myBid) return "";
         const status = BID_STATUS_LABELS[myBid.status] || myBid.status;
+        const attachment = state.context && state.context.attachments && state.context.attachments.myBidAttachment;
+        const attachmentHtml = attachment
+            ? `<div class="receipt-meta">随版本密封的投标文件：${esc(attachment.originalName)}（${formatFileSize(attachment.sizeBytes)}）</div>`
+            : "";
         return `<div class="receipt-top"><strong>投标版本 v${myBid.currentVersion}</strong><span class="status-badge status-${myBid.status === "VALID" ? "awarded" : myBid.status === "INVALID" ? "failed" : "evaluated"}">${esc(status)}</span></div>
             <div class="receipt-meta">密封提交时间：${formatDateTime(myBid.submittedAt)}</div>
-            <span class="hash" title="${esc(myBid.ciphertextSha256)}">密文 SHA-256：${esc(myBid.ciphertextSha256)}</span>`;
+            <span class="hash" title="${esc(myBid.ciphertextSha256)}">密文 SHA-256：${esc(myBid.ciphertextSha256)}</span>${attachmentHtml}`;
     }
 
     function renderReceipt(myBid) {
@@ -1100,7 +1198,7 @@
         return `<section class="panel">
             <div class="panel-head"><div><p class="panel-kicker">SEALED BIDDING · 截止 ${formatDateTime(lot.bidDeadline)}</p><h2>${hasBid ? "修改或重新密封投标" : "提交密封投标"}</h2></div></div>
             <div class="panel-body">
-                <div class="secure-note"><span class="lock">▣</span><div>你的报价、交付天数和备注会在本浏览器内用随机 AES-256 密钥加密，再用开标公钥包装密钥。提交接口不接收明文报价；开标前页面只显示回执与密文哈希。</div></div>
+                <div class="secure-note"><span class="lock">▣</span><div>你的报价、交付天数和备注会在本浏览器内用随机 AES-256 密钥加密，再用开标公钥包装密钥。提交接口不接收明文报价；开标前页面只显示回执与密文哈希。投标文件会先在浏览器内加密，再直传本地 MinIO。</div></div>
                 ${bondMissing ? `<div class="notice notice-error">本标段要求 ¥ ${formatYuan(requiredBond)} 的投标担保，等待担保生效后才能提交新版本。</div>` : ""}
                 ${receipt}
                 <form id="bid-form" class="bid-form" autocomplete="off">
@@ -1113,6 +1211,10 @@
                     </label>
                     <label class="field field-full"><span>备注</span>
                         <textarea id="bid-remark" rows="2" maxlength="500" placeholder="可选，最多 500 字；也包含在密文中"></textarea>
+                    </label>
+                    <label class="field field-full"><span>投标文件（可选，单个 ≤100MB）</span>
+                        <input id="bid-file" type="file" accept=".pdf,.docx,.xlsx,.zip,.png,.jpg,.jpeg">
+                        <small>可选，最大 100MB；提交前在本浏览器加密。每次提交新版本只能绑定一个新上传的投标文件。</small>
                     </label>
                     <div class="bid-actions">
                         <button class="btn btn-primary" type="submit" id="bid-submit" ${bondMissing ? "disabled" : ""}>${buttonLabel}</button>
@@ -1196,6 +1298,33 @@
     }
 
     async function handleAction(action, button) {
+        if (action === "download-attachment") {
+            if (button) button.disabled = true;
+            try {
+                await downloadAttachment(Number(button.dataset.attachmentId));
+                toast("附件已保存。", "success");
+            } catch (e) {
+                toast("附件下载失败：" + e.message, "error");
+            } finally {
+                if (button) button.disabled = false;
+            }
+            return;
+        }
+        if (action === "delete-tender-attachment") {
+            const attachmentId = Number(button.dataset.attachmentId);
+            if (!window.confirm("确认删除该招标文件？草稿期删除后不可恢复。")) return;
+            if (button) button.disabled = true;
+            try {
+                await api(`/api/attachments/${attachmentId}`, { method: "DELETE" });
+                await refreshDetail(false);
+                toast("招标文件已删除。", "success");
+            } catch (e) {
+                if (button) button.disabled = false;
+                toast(e.message, "error");
+                await refreshDetail(false);
+            }
+            return;
+        }
         if (action === "edit-draft") {
             openDraftModal(state.lotId);
             return;
@@ -1377,6 +1506,159 @@
         };
     }
 
+    function guessedAttachmentContentType(file) {
+        if (file.type) return file.type;
+        const name = String(file.name || "").toLowerCase();
+        const extension = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "";
+        const types = {
+            pdf: "application/pdf",
+            docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            zip: "application/zip",
+            png: "image/png",
+            jpg: "image/jpeg",
+            jpeg: "image/jpeg"
+        };
+        return types[extension] || "application/octet-stream";
+    }
+
+    async function encryptBidFile(file) {
+        if (!window.crypto || !window.crypto.subtle) {
+            throw new Error("当前浏览器不支持 WebCrypto；请使用 Chrome/Edge 并通过 localhost 或 HTTPS 访问");
+        }
+        const plaintext = await file.arrayBuffer();
+        const sha256 = await sha256Hex(plaintext);
+        const key = await window.crypto.subtle.generateKey(
+            { name: "AES-GCM", length: 256 }, true, ["encrypt"]
+        );
+        const iv = window.crypto.getRandomValues(new Uint8Array(12));
+        const ciphertext = await window.crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext);
+        const rawKey = await window.crypto.subtle.exportKey("raw", key);
+        return {
+            ciphertext,
+            key: arrayBufferToBase64(rawKey),
+            iv: arrayBufferToBase64(iv),
+            sha256
+        };
+    }
+
+    async function uploadBidAttachment(file) {
+        if (file.size > 100 * 1024 * 1024) throw new Error("单个投标文件不能超过 100MB");
+        const encrypted = await encryptBidFile(file);
+        const created = await api(`/api/lots/${state.lotId}/attachments`, {
+            method: "POST",
+            body: {
+                kind: "BID",
+                fileName: file.name,
+                contentType: guessedAttachmentContentType(file),
+                sizeBytes: file.size,
+                sha256: encrypted.sha256
+            }
+        });
+        const response = await fetch(created.uploadUrl, {
+            method: "PUT",
+            headers: created.headers || {},
+            body: encrypted.ciphertext
+        });
+        if (!response.ok) throw new Error("上传投标文件密文失败（HTTP " + response.status + "）");
+        await api(`/api/attachments/${created.id}/complete`, { method: "POST" });
+        return { id: created.id, key: encrypted.key, iv: encrypted.iv };
+    }
+
+    async function submitTenderUploadForm(form) {
+        const input = form.querySelector("#tender-file");
+        const file = input && input.files && input.files[0];
+        if (!file) {
+            toast("请选择要上传的招标文件。", "error");
+            return;
+        }
+        const submit = form.querySelector("button[type=submit]");
+        if (submit) {
+            submit.disabled = true;
+            submit.textContent = "正在上传招标文件…";
+        }
+        let createdId = null;
+        let completed = false;
+        try {
+            if (file.size > 100 * 1024 * 1024) throw new Error("单个招标文件不能超过 100MB");
+            const buffer = await file.arrayBuffer();
+            const sha256 = await sha256Hex(buffer);
+            const created = await api(`/api/lots/${state.lotId}/attachments`, {
+                method: "POST",
+                body: {
+                    kind: "TENDER",
+                    fileName: file.name,
+                    contentType: guessedAttachmentContentType(file),
+                    sizeBytes: file.size,
+                    sha256
+                }
+            });
+            createdId = created.id;
+            const response = await fetch(created.uploadUrl, {
+                method: "PUT",
+                headers: created.headers || {},
+                body: file
+            });
+            if (!response.ok) throw new Error("上传招标文件失败（HTTP " + response.status + "）");
+            await api(`/api/attachments/${created.id}/complete`, { method: "POST" });
+            completed = true;
+            await refreshDetail(false);
+            toast("招标文件已上传；发布前可删除或继续添加。", "success");
+        } catch (e) {
+            if (createdId !== null && !completed) {
+                try {
+                    await api(`/api/attachments/${createdId}`, { method: "DELETE" });
+                } catch (cleanupError) {
+                    // 取消失败时，PENDING 附件仍会出现在草稿期列表中，采购人可以手动取消。
+                }
+            }
+            if (createdId !== null) await refreshDetail(false);
+            toast("招标文件上传失败：" + e.message, "error");
+            if (submit) {
+                submit.disabled = false;
+                submit.textContent = "上传招标文件";
+            }
+        }
+    }
+
+    async function downloadAttachment(attachmentId) {
+        const info = await api(`/api/attachments/${attachmentId}/download`);
+        const response = await fetch(info.url);
+        if (!response.ok) throw new Error("从对象存储获取附件失败（HTTP " + response.status + "）");
+        let bytes = await response.arrayBuffer();
+        const expectedSha = String(info.sha256 || "").toLowerCase();
+        if (info.encrypted) {
+            if (!window.crypto || !window.crypto.subtle) {
+                throw new Error("当前浏览器不支持 WebCrypto，无法解密投标文件");
+            }
+            if (!info.fileKey || !info.iv) throw new Error("下载凭证缺少解密参数");
+            let plaintext;
+            try {
+                const key = await window.crypto.subtle.importKey(
+                    "raw", base64ToBytes(info.fileKey).buffer, { name: "AES-GCM" }, false, ["decrypt"]
+                );
+                plaintext = await window.crypto.subtle.decrypt(
+                    { name: "AES-GCM", iv: base64ToBytes(info.iv) }, key, bytes
+                );
+            } catch (e) {
+                throw new Error("投标文件解密失败，可能已被篡改或密钥不匹配");
+            }
+            bytes = plaintext;
+        }
+        if (expectedSha && await sha256Hex(bytes) !== expectedSha) {
+            throw new Error("摘要校验失败，已拒绝保存文件");
+        }
+        const blob = new Blob([bytes], { type: info.contentType || "application/octet-stream" });
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = info.fileName || "附件";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    }
+
     async function submitBidForm(form) {
         if (state.submitting) return;
         const lotId = state.lotId;
@@ -1405,32 +1687,54 @@
             toast(e.message, "error");
             return;
         }
-        const payload = { priceCents };
-        if (daysRaw !== "") payload.deliveryDays = Number(daysRaw);
-        payload.remark = remark;
-        const payloadJson = JSON.stringify(payload);
+        const basePayload = { priceCents };
+        if (daysRaw !== "") basePayload.deliveryDays = Number(daysRaw);
+        basePayload.remark = remark;
+        const basePayloadJson = JSON.stringify(basePayload);
+        const fileInput = form.querySelector("#bid-file");
+        const file = fileInput && fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
+        const fileSignature = file ? `${file.name}\u0000${file.size}\u0000${file.lastModified}` : "none";
         const button = $("#bid-submit");
         state.submitting = true;
-        if (button) { button.disabled = true; button.textContent = "正在浏览器内加密…"; }
+        if (button) { button.disabled = true; button.textContent = "正在准备投标…"; }
         try {
-            // 网络出错后重试同一份尚未成功提交的报价载荷时，复用同一个幂等键和信封。
+            // 网络出错后重试同一份尚未成功提交的报价/附件时，复用同一个附件、密钥、信封和幂等键。
             if (!state.pendingSubmission || state.pendingSubmission.lotId !== lotId
-                || state.pendingSubmission.payloadJson !== payloadJson) {
+                || state.pendingSubmission.basePayloadJson !== basePayloadJson
+                || state.pendingSubmission.fileSignature !== fileSignature) {
                 state.pendingSubmission = {
                     lotId,
-                    payloadJson,
+                    basePayloadJson,
+                    fileSignature,
                     idempotencyKey: window.crypto.randomUUID(),
+                    attachment: null,
                     envelope: null
                 };
             }
-            if (!state.pendingSubmission.envelope) {
-                state.pendingSubmission.envelope = await buildSealedEnvelope(payload);
+            const pending = state.pendingSubmission;
+            if (!pending.envelope) {
+                const payload = Object.assign({}, basePayload);
+                if (file) {
+                    if (!pending.attachment) {
+                        if (button) button.textContent = "正在浏览器内加密并上传投标文件…";
+                        pending.attachment = await uploadBidAttachment(file);
+                    }
+                    payload.attachment = {
+                        id: pending.attachment.id,
+                        key: pending.attachment.key,
+                        iv: pending.attachment.iv
+                    };
+                }
+                if (button) button.textContent = "正在浏览器内加密密封信封…";
+                pending.envelope = await buildSealedEnvelope(payload);
             }
             if (button) button.textContent = "正在提交密封信封…";
+            const requestBody = Object.assign({}, pending.envelope);
+            if (pending.attachment) requestBody.attachmentId = pending.attachment.id;
             const receipt = await api(`/api/lots/${lotId}/bids`, {
                 method: "POST",
-                headers: { "Idempotency-Key": state.pendingSubmission.idempotencyKey },
-                body: state.pendingSubmission.envelope
+                headers: { "Idempotency-Key": pending.idempotencyKey },
+                body: requestBody
             });
             toast(`密封投标已提交：版本 v${receipt.versionNo}，回执哈希 ${shortHash(receipt.ciphertextSha256)}`, "success");
             const detail = await api(`/api/lots/${lotId}`);
@@ -1815,6 +2119,9 @@
             if (event.target.id === "bid-form") {
                 event.preventDefault();
                 submitBidForm(event.target);
+            } else if (event.target.id === "tender-upload-form") {
+                event.preventDefault();
+                submitTenderUploadForm(event.target);
             } else if (event.target.id === "bond-form") {
                 submitBondForm(event);
             } else if (event.target.id === "objection-form") {
