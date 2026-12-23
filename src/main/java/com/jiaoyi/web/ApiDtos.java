@@ -323,12 +323,12 @@ public final class ApiDtos {
      *
      * @param id 附件 ID
      * @param status 附件状态编码，新创建时为 PENDING
-     * @param uploadUrl 浏览器直接 PUT 的预签名地址
-     * @param headers 浏览器必须原样携带的请求头
+     * @param uploadUrl 浏览器直接提交 multipart/form-data 的预签名地址
+     * @param uploadFields 浏览器必须原样提交的表单字段
      * @param expiresAt 上传凭证过期时间（UTC）
      */
     public record AttachmentUploadResponse(
-            long id, String status, String uploadUrl, Map<String, String> headers, Instant expiresAt) {
+            long id, String status, String uploadUrl, Map<String, String> uploadFields, Instant expiresAt) {
     }
 
     /**

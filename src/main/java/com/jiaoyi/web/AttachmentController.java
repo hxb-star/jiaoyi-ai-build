@@ -41,7 +41,7 @@ public class AttachmentController {
     }
 
     /**
-     * 创建附件上传意图并返回预签名 PUT 凭证。
+     * 创建附件上传意图并返回预签名 POST 凭证。
      *
      * @param lotId 标段 ID
      * @param request 附件元数据
@@ -54,7 +54,7 @@ public class AttachmentController {
         AttachmentService.UploadIntent intent = attachments.createUpload(lotId, currentUser.require(),
                 request.kind(), request.fileName(), request.contentType(), request.sizeBytes(), request.sha256());
         return new AttachmentUploadResponse(intent.attachment().id(), intent.attachment().status().name(),
-                intent.uploadUrl(), intent.headers(), intent.expiresAt());
+                intent.uploadUrl(), intent.uploadFields(), intent.expiresAt());
     }
 
     /**

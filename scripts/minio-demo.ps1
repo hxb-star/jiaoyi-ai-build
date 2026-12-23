@@ -145,4 +145,11 @@ $alias = "jiaoyi-demo"
 if ($LASTEXITCODE -ne 0) { throw "mc alias set 失败。" }
 & $mcExe --config-dir $mcConfigDir mb --ignore-existing "$alias/$bucket" | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "创建/确认桶 $bucket 失败。" }
+# 兜底清理未被确认的暂存对象：应用层定时清理之外，再用生命周期规则回收 staging/ 下的孤儿对象。
+$ilmRules = & $mcExe --config-dir $mcConfigDir ilm rule ls "$alias/$bucket" --json 2>$null | Out-String
+if ($ilmRules -notmatch '"Prefix"\s*:\s*"staging/"') {
+    & $mcExe --config-dir $mcConfigDir ilm rule add --prefix "staging/" --expire-days "1" "$alias/$bucket" | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "配置暂存对象生命周期规则失败。" }
+    Write-Host "已配置暂存对象生命周期规则：staging/ 前缀对象 1 天后过期"
+}
 Write-Host "私有桶就绪：$bucket（本地演示凭据 $minioUser / 仅用于演示）"

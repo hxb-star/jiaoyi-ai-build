@@ -1,6 +1,9 @@
 package com.jiaoyi.attachment;
 
 import java.time.Duration;
+import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
@@ -15,6 +18,7 @@ import io.minio.CopyObjectArgs;
 import io.minio.CopySource;
 import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.MinioClient;
+import io.minio.PostPolicy;
 import io.minio.RemoveObjectArgs;
 import io.minio.StatObjectArgs;
 import io.minio.StatObjectResponse;
@@ -29,6 +33,7 @@ import io.minio.http.Method;
 public class MinioAttachmentStorage implements AttachmentStorage {
 
     private final MinioClient client;
+    private final String endpoint;
     private final String bucket;
 
     public MinioAttachmentStorage(
@@ -42,20 +47,22 @@ public class MinioAttachmentStorage implements AttachmentStorage {
                 .region(region)
                 .credentials(accessKey, secretKey)
                 .build();
+        this.endpoint = endpoint.endsWith("/") ? endpoint.substring(0, endpoint.length() - 1) : endpoint;
         this.bucket = bucket;
     }
 
     @Override
-    public UploadGrant presignPut(String objectKey, String contentType, Duration ttl) {
+    public UploadGrant presignPost(String objectKey, String contentType, long contentLengthBytes, Duration ttl) {
         try {
-            String url = client.getPresignedObjectUrl(GetPresignedObjectUrlArgs.builder()
-                    .method(Method.PUT)
-                    .bucket(bucket)
-                    .object(objectKey)
-                    .expiry(seconds(ttl), TimeUnit.SECONDS)
-                    .extraHeaders(Map.of("Content-Type", contentType))
-                    .build());
-            return new UploadGrant(url, Map.of("Content-Type", contentType));
+            // 把对象键、Content-Type 与 content-length-range 写进签名策略，由 MinIO 在接收请求体前校验。
+            PostPolicy policy = new PostPolicy(bucket, ZonedDateTime.now(ZoneOffset.UTC).plus(ttl));
+            policy.addEqualsCondition("key", objectKey);
+            policy.addEqualsCondition("Content-Type", contentType);
+            policy.addContentLengthRangeCondition(contentLengthBytes, contentLengthBytes);
+            Map<String, String> fields = new LinkedHashMap<>(client.getPresignedPostFormData(policy));
+            fields.put("key", objectKey);
+            fields.put("Content-Type", contentType);
+            return new UploadGrant(endpoint + "/" + bucket, fields);
         } catch (Exception e) {
             throw storageUnavailable(e);
         }

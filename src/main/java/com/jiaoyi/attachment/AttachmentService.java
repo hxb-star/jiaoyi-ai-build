@@ -23,6 +23,7 @@ import com.jiaoyi.auth.CurrentUser;
 import com.jiaoyi.auth.Role;
 import com.jiaoyi.bid.BidRepository;
 import com.jiaoyi.common.ApiException;
+import com.jiaoyi.common.RateLimitExceededException;
 import com.jiaoyi.common.TimeSource;
 import com.jiaoyi.lot.LotExtensionRepository;
 import com.jiaoyi.lot.LotRepository;
@@ -31,6 +32,7 @@ import com.jiaoyi.lot.TenderLot;
 import com.jiaoyi.project.ProjectAccess;
 import com.jiaoyi.project.ProjectRepository;
 import com.jiaoyi.project.TenderProject;
+import com.jiaoyi.ratelimit.RateLimiter;
 
 /**
  * 附件业务服务：上传意图、对象确认、权限、短时下载凭证与审计。
@@ -58,14 +60,22 @@ public class AttachmentService {
     private final AttachmentStorage storage;
     private final AuditService audit;
     private final TimeSource timeSource;
+    private final RateLimiter rateLimiter;
     private final long presignTtlSeconds;
     private final long maxFileBytes;
+    private final int uploadIntentPerMinute;
+    private final int completePerMinute;
+    private final int maxPendingBidsPerLot;
 
     public AttachmentService(AttachmentRepository attachments, LotRepository lots, ProjectRepository projects,
                              BidRepository bids, LotExtensionRepository extensions,
                              AttachmentStorage storage, AuditService audit, TimeSource timeSource,
+                             RateLimiter rateLimiter,
                              @Value("${app.attachments.presign-ttl-seconds:300}") long presignTtlSeconds,
-                             @Value("${app.attachments.max-file-bytes:104857600}") long maxFileBytes) {
+                             @Value("${app.attachments.max-file-bytes:104857600}") long maxFileBytes,
+                             @Value("${app.rate-limit.upload-intent-per-minute:20}") int uploadIntentPerMinute,
+                             @Value("${app.rate-limit.complete-per-minute:60}") int completePerMinute,
+                             @Value("${app.attachments.max-pending-bids-per-lot:3}") int maxPendingBidsPerLot) {
         this.attachments = attachments;
         this.lots = lots;
         this.projects = projects;
@@ -74,8 +84,12 @@ public class AttachmentService {
         this.storage = storage;
         this.audit = audit;
         this.timeSource = timeSource;
+        this.rateLimiter = rateLimiter;
         this.presignTtlSeconds = presignTtlSeconds;
         this.maxFileBytes = maxFileBytes;
+        this.uploadIntentPerMinute = uploadIntentPerMinute;
+        this.completePerMinute = completePerMinute;
+        this.maxPendingBidsPerLot = maxPendingBidsPerLot;
     }
 
     /**
@@ -87,7 +101,10 @@ public class AttachmentService {
      * @param fileName 原始文件名
      * @param contentType 原始 MIME 类型
      * @param sizeBytes 明文文件字节数
-     * @param sha256 明文文件 SHA-256
+     * @param sha256 是上传方在浏览器端对明文文件算出的 SHA-256 摘要（64 位十六进制字符串），
+     *               作为创建上传意图时提交的参数，用来标识“这个附件应该是什么内容”,
+     *               下载接口（DownloadIntent / AttachmentController）把它一并返回，
+     *               注释写明“供浏览器下载后校验”——下载方拿到文件后自己重算哈希对比，确认文件没被改动
      * @return 已创建的上传意图
      */
     @Transactional
@@ -99,6 +116,8 @@ public class AttachmentService {
         } catch (IllegalArgumentException e) {
             throw ApiException.badRequest("ATTACHMENT_KIND_INVALID", "附件种类不合法");
         }
+        acquireRateLimit("jiaoyi:ratelimit:attachment-upload:user:" + actor.id(),
+                uploadIntentPerMinute, "申请附件上传");
         TenderLot lot = lots.findByIdForUpdate(lotId)
                 .orElseThrow(() -> ApiException.notFound("LOT_NOT_FOUND", "标段不存在"));
         TenderProject project = projects.findById(lot.projectId())
@@ -121,6 +140,17 @@ public class AttachmentService {
         if (kind == AttachmentKind.TENDER && attachments.countTenderActive(lotId) >= MAX_TENDER_FILES) {
             throw ApiException.conflict("ATTACHMENT_LIMIT_EXCEEDED", "每个标段最多上传 10 个招标文件");
         }
+        if (kind == AttachmentKind.BID
+                && attachments.countPendingBidByOwner(lotId, actor.orgId()) >= maxPendingBidsPerLot) {
+            throw ApiException.conflict("ATTACHMENT_PENDING_LIMIT_EXCEEDED",
+                    "每个供应商在该标段最多保留 " + maxPendingBidsPerLot + " 个未确认的投标附件");
+        }
+        /**
+         * stagingKey 是上传暂存区中的对象键
+         * storage.presignPut(stagingKey, ...) 签发给浏览器的 PUT 地址也指向这个键。浏览器直接把文件上传到 MinIO 的这个位置
+         * 确认上传时迁出（L168-185）：completeUpload 调用 storage.stat(current.objectKey()) 找到这个暂存对象，
+         * 核对它的大小，然后 storage.copy 把它复制到最终键
+         */
         String stagingKey = "staging/" + UUID.randomUUID();
         long id = attachments.insertPending(lotId, kind, actor.orgId(), actor.id(),
                 valid.fileName(), valid.contentType(), valid.sizeBytes(), valid.sha256(), stagingKey, now);
@@ -128,8 +158,12 @@ public class AttachmentService {
         Duration ttl = Duration.ofSeconds(presignTtlSeconds);
         String uploadContentType = kind == AttachmentKind.TENDER
                 ? valid.contentType() : "application/octet-stream";
-        AttachmentStorage.UploadGrant grant = storage.presignPut(stagingKey, uploadContentType, ttl);
-        return new UploadIntent(created, grant.url(), grant.headers(), now.plus(ttl));
+        // 投标文件直传的是 GCM 密文，实际对象长度比明文多 16 字节认证标签。
+        long expectedObjectBytes = kind == AttachmentKind.TENDER
+                ? valid.sizeBytes() : valid.sizeBytes() + 16L;
+        AttachmentStorage.UploadGrant grant = storage.presignPost(
+                stagingKey, uploadContentType, expectedObjectBytes, ttl);
+        return new UploadIntent(created, grant.url(), grant.fields(), now.plus(ttl));
     }
 
     /**
@@ -142,6 +176,8 @@ public class AttachmentService {
      */
     @Transactional
     public Attachment completeUpload(long attachmentId, CurrentUser actor) {
+        acquireRateLimit("jiaoyi:ratelimit:attachment-complete:user:" + actor.id(),
+                completePerMinute, "确认附件上传");
         Attachment current = attachments.findById(attachmentId)
                 .orElseThrow(() -> ApiException.notFound("ATTACHMENT_NOT_FOUND", "附件不存在"));
         TenderLot lot = lots.findById(current.lotId())
@@ -431,6 +467,13 @@ public class AttachmentService {
         return new ValidFile(name, normalizedType, sizeBytes, sha256.toLowerCase(Locale.ROOT));
     }
 
+    private void acquireRateLimit(String key, int limitPerMinute, String action) {
+        RateLimiter.Decision decision = rateLimiter.tryAcquire(key, limitPerMinute, Duration.ofMinutes(1));
+        if (!decision.allowed()) {
+            throw new RateLimitExceededException(action, decision.retryAfterSeconds());
+        }
+    }
+
     private void deleteQuietly(String objectKey) {
         try {
             storage.delete(objectKey);
@@ -454,12 +497,12 @@ public class AttachmentService {
      * 上传意图的返回内容。
      *
      * @param attachment 已创建的附件元数据
-     * @param uploadUrl 预签名 PUT 地址
-     * @param headers 浏览器必须原样携带的请求头
+     * @param uploadUrl 预签名 POST 地址
+     * @param uploadFields 浏览器必须原样提交的表单字段
      * @param expiresAt 上传凭证过期时间（UTC）
      */
     public record UploadIntent(Attachment attachment, String uploadUrl,
-                               Map<String, String> headers, Instant expiresAt) {
+                               Map<String, String> uploadFields, Instant expiresAt) {
     }
 
     /**

@@ -34,11 +34,15 @@ class TenderAttachmentIntegrationTest extends AttachmentIntegrationTestBase {
 
         assertThat(intent.path("status").asText()).isEqualTo("PENDING");
         assertThat(intent.path("uploadUrl").asText()).isNotBlank();
-        assertThat(intent.path("headers").path("Content-Type").asText()).isEqualTo(PDF_TYPE);
+        assertThat(intent.path("uploadFields").path("Content-Type").asText()).isEqualTo(PDF_TYPE);
+        assertThat(intent.path("uploadFields").path("policy").asText()).isNotBlank();
         assertThat(intent.path("expiresAt").asText()).isEqualTo(T0.plusSeconds(300).toString());
 
         String stagingKey = jdbc.queryForObject(
                 "SELECT object_key FROM attachment WHERE id = ?", String.class, attachmentId);
+        assertThat(intent.path("uploadFields").path("key").asText()).isEqualTo(stagingKey);
+        assertThat(attachmentStorage.uploadPolicy(stagingKey).contentType()).isEqualTo(PDF_TYPE);
+        assertThat(attachmentStorage.uploadPolicy(stagingKey).contentLengthBytes()).isEqualTo(bytes.length);
         attachmentStorage.put(stagingKey, bytes);
         JsonNode completed = json(postAs("/api/attachments/" + attachmentId + "/complete", "buyer")
                 .andExpect(status().isOk()));

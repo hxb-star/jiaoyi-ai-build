@@ -1,28 +1,49 @@
 package com.jiaoyi.auth;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Repository;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.jiaoyi.cache.RedisJsonCache;
 import com.jiaoyi.persistence.entity.UserEntity;
 import com.jiaoyi.persistence.mapper.UserMapper;
 
 @Repository
 public class UserRepository {
 
-    private final UserMapper users;
+    private static final String USERNAME_CACHE_PREFIX = "jiaoyi:cache:user:username:";
 
-    public UserRepository(UserMapper users) {
+    private final UserMapper users;
+    private final RedisJsonCache cache;
+    private final Duration usernameCacheTtl;
+
+    public UserRepository(UserMapper users, RedisJsonCache cache,
+                          @Value("${app.cache.user-ttl-seconds:30}") long usernameCacheTtlSeconds) {
         this.users = users;
+        this.cache = cache;
+        this.usernameCacheTtl = Duration.ofSeconds(usernameCacheTtlSeconds);
     }
 
+    /**
+     * 按用户名查询账号；HTTP Basic 鉴权与 CurrentUserService 每次请求都会调用，
+     * 使用短 TTL 缓存减少重复查库，账号禁用/改密最多延迟一个 TTL 生效。
+     */
     public Optional<UserAccount> findByUsername(String username) {
+        String key = USERNAME_CACHE_PREFIX + username;
+        Optional<UserAccount> cached = cache.get(key, UserAccount.class);
+        if (cached.isPresent()) {
+            return cached;
+        }
         UserEntity entity = users.selectOne(
                 new LambdaQueryWrapper<UserEntity>().eq(UserEntity::getUsername, username));
-        return Optional.ofNullable(entity).map(UserRepository::toDomain);
+        Optional<UserAccount> found = Optional.ofNullable(entity).map(UserRepository::toDomain);
+        found.ifPresent(account -> cache.put(key, account, usernameCacheTtl));
+        return found;
     }
 
     public Optional<UserAccount> findById(long id) {
@@ -53,6 +74,7 @@ public class UserRepository {
         if (entity.getId() == null) {
             throw new IllegalStateException("创建账号后未取得主键");
         }
+        cache.evict(USERNAME_CACHE_PREFIX + username);
         return entity.getId();
     }
 

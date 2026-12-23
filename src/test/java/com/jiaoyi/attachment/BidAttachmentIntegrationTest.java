@@ -75,6 +75,9 @@ class BidAttachmentIntegrationTest extends AttachmentIntegrationTestBase {
         long attachmentId = intent.path("id").asLong();
         String stagingKey = jdbc.queryForObject(
                 "SELECT object_key FROM attachment WHERE id = ?", String.class, attachmentId);
+        assertThat(attachmentStorage.uploadPolicy(stagingKey).contentType()).isEqualTo("application/octet-stream");
+        assertThat(attachmentStorage.uploadPolicy(stagingKey).contentLengthBytes())
+                .isEqualTo(plain.length + 16);
 
         attachmentStorage.put(stagingKey, new byte[plain.length + 15]);
         postAs("/api/attachments/" + attachmentId + "/complete", "supplier_a")
@@ -163,6 +166,38 @@ class BidAttachmentIntegrationTest extends AttachmentIntegrationTestBase {
         assertThat(auditCount("BID_SEALED")).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT status FROM attachment WHERE id = ?", String.class, attachmentB))
                 .isEqualTo("READY");
+    }
+
+    @Test
+    void limitsUnconfirmedPendingBidIntentsPerSupplierAndLot() throws Exception {
+        long lotId = createPublishedLot("待确认投标附件上限测试", 1_000_000L, DEADLINE, 3600);
+        long first = createBidIntent(lotId).path("id").asLong();
+        createBidIntent(lotId);
+        createBidIntent(lotId);
+
+        postJson("/api/lots/" + lotId + "/attachments",
+                uploadRequest("BID", BID_NAME, PDF_TYPE, "hello".getBytes(UTF_8).length,
+                        Hashes.sha256Hex("hello".getBytes(UTF_8))), "supplier_a")
+                .andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM attachment WHERE lot_id = ? AND owner_org_id = ? AND status = 'PENDING'",
+                Integer.class, lotId, supplierAOrgId)).isEqualTo(3);
+
+        // 其他供应商不受该上限影响。
+        postJson("/api/lots/" + lotId + "/attachments",
+                uploadRequest("BID", BID_NAME, PDF_TYPE, "hello".getBytes(UTF_8).length,
+                        Hashes.sha256Hex("hello".getBytes(UTF_8))), "supplier_b")
+                .andExpect(status().isCreated());
+
+        // 完成一个意图后释放名额，可以继续申请新的上传意图。
+        String stagingKey = jdbc.queryForObject(
+                "SELECT object_key FROM attachment WHERE id = ?", String.class, first);
+        attachmentStorage.put(stagingKey, new byte["hello".getBytes(UTF_8).length + 16]);
+        postAs("/api/attachments/" + first + "/complete", "supplier_a").andExpect(status().isOk());
+        postJson("/api/lots/" + lotId + "/attachments",
+                uploadRequest("BID", BID_NAME, PDF_TYPE, "hello".getBytes(UTF_8).length,
+                        Hashes.sha256Hex("hello".getBytes(UTF_8))), "supplier_a")
+                .andExpect(status().isCreated());
     }
 
     @Test
