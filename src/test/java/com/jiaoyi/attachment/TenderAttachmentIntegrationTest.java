@@ -187,6 +187,30 @@ class TenderAttachmentIntegrationTest extends AttachmentIntegrationTestBase {
         assertThat(auditCount("TENDER_ATTACHMENT_ADDED")).isZero();
     }
 
+    @Test
+    void pendingTenderAttachmentIsVisibleAndDeletableByOwnerBeforePublish() throws Exception {
+        long lotId = createDraftLot();
+        byte[] bytes = "未完成上传的招标文件".getBytes(UTF_8);
+        JsonNode intent = createTenderIntent(lotId, TENDER_NAME, PDF_TYPE, bytes);
+        long attachmentId = intent.path("id").asLong();
+
+        JsonNode ownerList = json(getAs("/api/lots/" + lotId + "/attachments", "buyer")
+                .andExpect(status().isOk()));
+        assertThat(ownerList.path("tenderAttachments")).hasSize(1);
+        JsonNode pending = ownerList.path("tenderAttachments").get(0);
+        assertThat(pending.path("id").asLong()).isEqualTo(attachmentId);
+        assertThat(pending.path("status").asText()).isEqualTo("PENDING");
+        assertThat(pending.has("fileKey")).isFalse();
+        getAs("/api/lots/" + lotId + "/attachments", "supplier_a").andExpect(status().isNotFound());
+
+        mvc.perform(delete("/api/attachments/" + attachmentId).with(httpBasic("buyer", PASSWORD)))
+                .andExpect(status().isNoContent());
+        assertThat(json(getAs("/api/lots/" + lotId + "/attachments", "buyer").andExpect(status().isOk()))
+                .path("tenderAttachments")).isEmpty();
+        postAs("/api/lots/" + lotId + "/publish", "buyer").andExpect(status().isOk());
+        assertThat(auditCount("TENDER_ATTACHMENT_REMOVED")).isEqualTo(1);
+    }
+
     private JsonNode createTenderIntent(long lotId, String fileName, String contentType, byte[] bytes)
             throws Exception {
         ResultActions actions = postJson("/api/lots/" + lotId + "/attachments",

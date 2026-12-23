@@ -65,7 +65,7 @@ cd C:\java\workspace\AICoding\jiaoyi-ai-build
 # 1) 确认本机 3306 的 MySQL 服务正在运行（Windows 服务名 mysql）
 Get-Service mysql
 
-# 2) 运行自动化测试（真实 MySQL 测试库 jiaoyi_ai_test；90 tests）
+# 2) 运行自动化测试（真实 MySQL 测试库 jiaoyi_ai_test；91 tests）
 mvn test
 
 # 3) 启动本地演示 MinIO（首次会下载固定版本二进制并校验 SHA-256；需要 curl.exe）
@@ -353,7 +353,7 @@ mvn test
 
 2026-12-20 新增模拟成功回调后本机 `mvn test` 结果：**Tests run: 70, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS**（真实 MySQL 5.7.30）。
 
-2026-12-23 新增演示级 MinIO 附件后本机 `mvn test` 结果：**Tests run: 90, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS**（真实 MySQL 5.7.30，29 个测试类）。
+2026-12-23 新增演示级 MinIO 附件后本机 `mvn test` 结果：**Tests run: 91, Failures: 0, Errors: 0, Skipped: 0 — BUILD SUCCESS**（真实 MySQL 5.7.30，29 个测试类）。
 
 | 测试类 | 数量 | 验证点 |
 |---|---:|---|
@@ -387,11 +387,11 @@ mvn test
 | `CsvWriterTest` | 2 | CSV 转义、BOM/CRLF、公式注入前缀防护 |
 | `SupervisionIntegrationTest` | 3 | 监管总览/筛选/分页/权限、CSV 导出安全、归档快照 v3 与附件元数据摘要 |
 
-2026-12-23 附件新增用例（20 个）：
+2026-12-23 附件新增用例（21 个）：
 
 | 测试类 | 数量 | 验证点 |
 |---|---:|---|
-| `TenderAttachmentIntegrationTest` | 6 | 招标文件上传意图/直传/complete、发布冻结、待完成时禁止发布、草稿删除、元数据/角色校验、大小不一致 |
+| `TenderAttachmentIntegrationTest` | 7 | 招标文件上传意图/直传/complete、发布冻结、待完成时禁止发布、草稿删除、元数据/角色校验、大小不一致、PENDING 对采购人可见可取消 |
 | `BidAttachmentIntegrationTest` | 6 | 投标期上传、GCM 密文长度、提交绑定与幂等重放、他人/未就绪/不存在附件拒绝、换附件重放冲突、新版本附件 |
 | `BidAttachmentOpeningIntegrationTest` | 6 | 密封载荷附件描述、开标校验与密钥落库、不匹配判无效、开标前禁止下载、列表脱敏、授权下载与撤回版本 |
 | `BidPayloadCodecTest`（新增 2 个） | +2 | 合法附件描述规范化；非法 key/iv/ID/未知字段/数组/null 拒绝 |
@@ -404,7 +404,7 @@ mvn test
 第二阶段在 2026-12-19 又用真实打包应用（18080 端口、本机 MySQL）复验：原有 `UI SMOKE OK` 仍然通过；新增无头 Edge 点击脚本覆盖专家面板创建、两名供应商投标、三名专家独立评分、复核确认、采购人驳回异议后定标、监管筛选/CSV 下载/对账，以及现金担保申请→验签回调→担保生效后投标→银行保函申请；两次均无页面/控制台错误，输出 `PHASE2 UI SMOKE OK`、`PHASE2 FINANCE UI SMOKE OK`。`scripts/finance-callback.mjs` 亦对真实待处理银行保函订单返回 200 且担保 `ACTIVE`。
 
 2026-12-23 使用真实打包应用（18080 端口、本机 MySQL `jiaoyi_ai`）与本地 MinIO `RELEASE.2025-09-07T16-13-09Z` 完成附件冒烟：
-`node scripts\attachments-smoke.mjs http://127.0.0.1:18080` 输出 `ATTACHMENTS SMOKE OK — lot #20`。验证了招标/投标附件预签名直传、投标文件 AES-GCM 加密与密封绑定、开标前不暴露密钥、自动开标后采购人解密并校验 SHA-256、其他供应商 403 以及篡改密文被拒绝。MinIO 中该标段招标文件 49 字节、投标文件 65 字节（49 字节明文 + 16 字节 GCM 标签），桶 `jiaoyi-attachments` 为 private。本机需先对 `jiaoyi_ai` 执行一次 `V004__attachments.sql`（应用不自动建表）。
+`node scripts\attachments-smoke.mjs http://127.0.0.1:18080` 输出 `ATTACHMENTS SMOKE OK — lot #20`；修复评审发现后重打包复验输出 `ATTACHMENTS SMOKE OK — lot #21`。验证了招标/投标附件预签名直传、投标文件 AES-GCM 加密与密封绑定、开标前不暴露密钥、自动开标后采购人解密并校验 SHA-256、其他供应商 403 以及篡改密文被拒绝。MinIO 中该标段招标文件 49 字节、投标文件 65 字节（49 字节明文 + 16 字节 GCM 标签），桶 `jiaoyi-attachments` 为 private。本机需先对 `jiaoyi_ai` 执行一次 `V004__attachments.sql`（应用不自动建表）。
 
 ## 6. 目录结构
 
@@ -459,7 +459,7 @@ jiaoyi-ai-build/
 
 ## 7. 数据库与运维约束
 
-- **不使用 Flyway/Liquibase**。变更做法：新增 `src/main/resources/db/schema/V002__phase2.sql`、`V003__phase2_hardening.sql`、`V004__attachments.sql` 等纯 SQL，先评审、在测试库演练、由 DBA/发布流程按版本顺序执行并留执行记录；生产 `spring.sql.init.mode=never`，应用不自动建表/改表。测试 profile 为让 90 个自动化测试自初始化，按顺序幂等执行 `V001__init.sql`、`V002__phase2.sql`、`V003__phase2_hardening.sql`、`V004__attachments.sql`。
+- **不使用 Flyway/Liquibase**。变更做法：新增 `src/main/resources/db/schema/V002__phase2.sql`、`V003__phase2_hardening.sql`、`V004__attachments.sql` 等纯 SQL，先评审、在测试库演练、由 DBA/发布流程按版本顺序执行并留执行记录；生产 `spring.sql.init.mode=never`，应用不自动建表/改表。测试 profile 为让 91 个自动化测试自初始化，按顺序幂等执行 `V001__init.sql`、`V002__phase2.sql`、`V003__phase2_hardening.sql`、`V004__attachments.sql`。
 - **附件只存元数据**：`attachment` 表不保存文件字节/路径以外的磁盘副本；对象键由服务端随机生成，最终键不包含原文件名。本地 MinIO 数据在 `.local/minio-data`；此目录与下载的演示二进制均在 `.gitignore` 的 `.local/` 下。生产前要换成受管对象存储、独立密钥与访问策略，并补分片/病毒扫描/对象锁。
 - 金额一律 `BIGINT` 分；时间一律 UTC `DATETIME(3)`，JVM 用 `Instant`/UTC `LocalDateTime`；JDBC 连接 `serverTimezone=UTC`，MyBatis-Plus 通过 `UtcInstantTypeHandler` 按 UTC 读写时间。
 - 关键 SQL 的兼容性：使用 `LOCK IN SHARE MODE`（5.7/8.0 均支持）、`ON DUPLICATE KEY UPDATE`、普通 `FOR UPDATE`，**未使用** `SKIP LOCKED` 或窗口函数。测试机器 MySQL 5.7.30；生产推荐 MySQL 8.0。

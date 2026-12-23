@@ -90,6 +90,7 @@ public class AttachmentService {
      * @param sha256 明文文件 SHA-256
      * @return 已创建的上传意图
      */
+    @Transactional
     public UploadIntent createUpload(long lotId, CurrentUser actor, String rawKind, String fileName,
                                      String contentType, Long sizeBytes, String sha256) {
         AttachmentKind kind;
@@ -98,7 +99,7 @@ public class AttachmentService {
         } catch (IllegalArgumentException e) {
             throw ApiException.badRequest("ATTACHMENT_KIND_INVALID", "附件种类不合法");
         }
-        TenderLot lot = lots.findById(lotId)
+        TenderLot lot = lots.findByIdForUpdate(lotId)
                 .orElseThrow(() -> ApiException.notFound("LOT_NOT_FOUND", "标段不存在"));
         TenderProject project = projects.findById(lot.projectId())
                 .orElseThrow(() -> new IllegalStateException("项目不存在: " + lot.projectId()));
@@ -299,7 +300,17 @@ public class AttachmentService {
                 }
             }
         }
-        return new AttachmentListing(attachments.findReadyTender(lotId), bidAttachments, myBidAttachment);
+        List<Attachment> tenderAttachments = attachments.findReadyTender(lotId);
+        boolean draftOwner = actor.role() == Role.PURCHASER
+                && project.purchaserOrgId() == actor.orgId()
+                && lot.status() == LotStatus.DRAFT;
+        if (draftOwner) {
+            tenderAttachments = attachments.findByLot(lotId).stream()
+                    .filter(item -> item.kind() == AttachmentKind.TENDER
+                            && item.status() != AttachmentStatus.DELETED)
+                    .toList();
+        }
+        return new AttachmentListing(tenderAttachments, bidAttachments, myBidAttachment);
     }
 
     /**

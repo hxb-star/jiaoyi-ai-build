@@ -862,14 +862,17 @@
         let html = "";
         if (tenders.length || canManageTender) {
             const rows = tenders.length
-                ? `<div class="attachment-list">${tenders.map((item) => `<div class="attachment-row">
-                    <div class="attachment-name"><strong>${esc(item.originalName)}</strong>
-                        <span class="muted small">${formatFileSize(item.sizeBytes)} · ${formatDateTime(item.createdAt)}</span></div>
-                    <div class="attachment-actions">
-                        <button class="btn btn-outline btn-sm" type="button" data-action="download-attachment" data-attachment-id="${item.id}">下载</button>
-                        ${canManageTender ? `<button class="btn btn-danger btn-sm" type="button" data-action="delete-tender-attachment" data-attachment-id="${item.id}">删除</button>` : ""}
-                    </div>
-                </div>`).join("")}</div>`
+                ? `<div class="attachment-list">${tenders.map((item) => {
+                    const pendingAttachment = item.status === "PENDING";
+                    return `<div class="attachment-row">
+                        <div class="attachment-name"><strong>${esc(item.originalName)}</strong>
+                            <span class="muted small">${pendingAttachment ? "未完成 · " : ""}${formatFileSize(item.sizeBytes)} · ${formatDateTime(item.createdAt)}</span></div>
+                        <div class="attachment-actions">
+                            ${pendingAttachment ? "" : `<button class="btn btn-outline btn-sm" type="button" data-action="download-attachment" data-attachment-id="${item.id}">下载</button>`}
+                            ${canManageTender ? `<button class="btn btn-danger btn-sm" type="button" data-action="delete-tender-attachment" data-attachment-id="${item.id}">${pendingAttachment ? "取消上传" : "删除"}</button>` : ""}
+                        </div>
+                    </div>`;
+                }).join("")}</div>`
                 : `<p class="panel-note">暂无招标文件。</p>`;
             html += `<section class="panel">
                 <div class="panel-head"><div><p class="panel-kicker">TENDER DOCUMENTS</p><h2>招标文件</h2></div></div>
@@ -1574,6 +1577,8 @@
             submit.disabled = true;
             submit.textContent = "正在上传招标文件…";
         }
+        let createdId = null;
+        let completed = false;
         try {
             if (file.size > 100 * 1024 * 1024) throw new Error("单个招标文件不能超过 100MB");
             const buffer = await file.arrayBuffer();
@@ -1588,6 +1593,7 @@
                     sha256
                 }
             });
+            createdId = created.id;
             const response = await fetch(created.uploadUrl, {
                 method: "PUT",
                 headers: created.headers || {},
@@ -1595,9 +1601,18 @@
             });
             if (!response.ok) throw new Error("上传招标文件失败（HTTP " + response.status + "）");
             await api(`/api/attachments/${created.id}/complete`, { method: "POST" });
+            completed = true;
             await refreshDetail(false);
             toast("招标文件已上传；发布前可删除或继续添加。", "success");
         } catch (e) {
+            if (createdId !== null && !completed) {
+                try {
+                    await api(`/api/attachments/${createdId}`, { method: "DELETE" });
+                } catch (cleanupError) {
+                    // 取消失败时，PENDING 附件仍会出现在草稿期列表中，采购人可以手动取消。
+                }
+            }
+            if (createdId !== null) await refreshDetail(false);
             toast("招标文件上传失败：" + e.message, "error");
             if (submit) {
                 submit.disabled = false;
